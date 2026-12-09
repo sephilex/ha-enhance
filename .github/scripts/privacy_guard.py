@@ -1,27 +1,67 @@
 #!/usr/bin/env python3
-"""Fail if tracked files could leak private data into this public repository."""
+"""Fail if tracked files could leak private data into this public repository.
+
+Documentation examples must use RFC 5737 addresses (192.0.2.0/24, 198.51.100.0/24,
+203.0.113.0/24), which this guard never flags.
+"""
 from __future__ import annotations
 
 import re
 import subprocess
 import sys
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 BINARY_EXTENSIONS = {
     ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".ico", ".woff", ".woff2", ".ttf", ".otf",
     ".zip", ".gz", ".pdf", ".mp4", ".mov",
 }
+# Lockfiles are still scanned for private IPs (a private mirror URL would leak there);
+# only the JWT check is skipped because integrity hashes are noisy.
 LOCKFILES = {"pnpm-lock.yaml", "uv.lock", "package-lock.json", "yarn.lock"}
-FORBIDDEN_PREFIXES = (".local/", "local/", "private/")
-FORBIDDEN_NAMES = {".env", "deploy.env"}
+FORBIDDEN_DIRS = {".local", "local", "private", "private-assets"}
+ENV_ALLOWED = {".env.example", ".env.sample", ".env.template"}
 
-PRIVATE_KEY = re.compile("-----BEGIN [A-Z ]*" + "PRIVATE KEY-----")
+PRIVATE_KEY = re.compile("-----BEGIN [A-Z ]*" + "PRIVATE KEY(?: BLOCK)?-----")
 JWT = re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b")
 OCTET = r"(?:25[0-5]|2[0-4]\d|1?\d?\d)"
 PRIVATE_IPV4 = re.compile(
-    rf"(?<![\w.])(?:10\.{OCTET}\.{OCTET}\.{OCTET}|192\.168\.{OCTET}\.{OCTET}"
-    rf"|172\.(?:1[6-9]|2\d|3[01])\.{OCTET}\.{OCTET})(?![\w.])"
+    r"(?<![\w.])(?:"
+    rf"10\.{OCTET}\.{OCTET}\.{OCTET}"
+    rf"|192\.168\.{OCTET}\.{OCTET}"
+    rf"|172\.(?:1[6-9]|2\d|3[01])\.{OCTET}\.{OCTET}"
+    rf"|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.{OCTET}\.{OCTET}"  # CGNAT (e.g. Tailscale)
+    rf"|169\.254\.{OCTET}\.{OCTET}"  # link-local
+    r")(?![\w])(?!\.\d)"
 )
+PRIVATE_IPV6_ULA = re.compile(r"(?<![\w:])f[cd][0-9a-f]{2}(?::[0-9a-f]{0,4}){2,7}(?![\w:])", re.IGNORECASE)
+
+
+def is_forbidden_path(path: str) -> bool:
+    posix = PurePosixPath(path)
+    if any(part in FORBIDDEN_DIRS for part in posix.parts[:-1]):
+        return True
+    name = posix.name
+    if name == "deploy.env" or name.startswith("config.local."):
+        return True
+    return name.startswith(".env") and name not in ENV_ALLOWED
+
+
+def decode(data: bytes) -> str:
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return data.decode("utf-16", errors="replace")
+    return data.decode("utf-8", errors="replace")
+
+
+def scan_text(label: str, text: str, check_jwt: bool = True) -> list[str]:
+    problems: list[str] = []
+    for lineno, line in enumerate(text.splitlines(), 1):
+        if PRIVATE_KEY.search(line):
+            problems.append(f"{label}:{lineno}: private key block")
+        if check_jwt and JWT.search(line):
+            problems.append(f"{label}:{lineno}: JWT-like token")
+        if PRIVATE_IPV4.search(line) or PRIVATE_IPV6_ULA.search(line):
+            problems.append(f"{label}:{lineno}: private IP address")
+    return problems
 
 
 def tracked_files() -> list[str]:
@@ -32,26 +72,17 @@ def tracked_files() -> list[str]:
 def main() -> int:
     problems: list[str] = []
     for path in tracked_files():
-        posix = PurePosixPath(path)
-        name = posix.name
-        if path.startswith(FORBIDDEN_PREFIXES) or name in FORBIDDEN_NAMES or (
-            name.startswith(".env") and name.endswith(".local")
-        ):
+        if is_forbidden_path(path):
             problems.append(f"{path}: forbidden private file is tracked")
             continue
-        if posix.suffix.lower() in BINARY_EXTENSIONS or name in LOCKFILES:
+        posix = PurePosixPath(path)
+        if posix.suffix.lower() in BINARY_EXTENSIONS:
             continue
         try:
-            text = open(path, encoding="utf-8").read()
-        except (UnicodeDecodeError, FileNotFoundError):
+            text = decode(Path(path).read_bytes())
+        except FileNotFoundError:
             continue
-        for lineno, line in enumerate(text.splitlines(), 1):
-            if PRIVATE_KEY.search(line):
-                problems.append(f"{path}:{lineno}: private key block")
-            if JWT.search(line):
-                problems.append(f"{path}:{lineno}: JWT-like token")
-            if PRIVATE_IPV4.search(line):
-                problems.append(f"{path}:{lineno}: private IPv4 address")
+        problems += scan_text(path, text, check_jwt=posix.name not in LOCKFILES)
     if problems:
         print("privacy-guard failed:")
         for item in problems:
