@@ -5,5 +5,6 @@ import type { DashboardConfig } from "../schema/dashboardConfig";
  */
 export interface ConfigLoader {
   loadConfig(): Promise<DashboardConfig>;
+  loadRawConfig?(): Promise<unknown>;
   resolveAssetUrl(relativePath: string): Promise<string> | string;
 }
