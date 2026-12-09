@@ -171,4 +171,50 @@ describe("FakeHaClient", () => {
     expect(caps.streamTypes).toEqual(["webrtc", "snapshot"]);
     expect(await caps.getStreamUrl?.("webrtc")).toBe("/demo/stream/webrtc");
   });
+
+  it("defers offline state mutations until simulateReconnect and supports full resynced state snapshots", () => {
+    const client = new FakeHaClient(
+      {
+        "light.demo_living_ceiling": makeLight("light.demo_living_ceiling", "off"),
+        "light.demo_studio_desk": makeLight("light.demo_studio_desk", "on"),
+      },
+      { initialStatus: "connected" },
+    );
+
+    const entitySnapshots: Array<Record<string, HaEntityState>> = [];
+    const statuses: string[] = [];
+    client.subscribeEntities((states) => entitySnapshots.push(states));
+    client.subscribeConnection((status) => statuses.push(status));
+
+    client.simulateDisconnect();
+    client.setOfflineEntityState(
+      "light.demo_living_ceiling",
+      makeLight("light.demo_living_ceiling", "on"),
+    );
+
+    // Offline mutation must not emit before reconnect
+    expect(entitySnapshots).toHaveLength(1);
+    expect(entitySnapshots[0]?.["light.demo_living_ceiling"]?.state).toBe("off");
+
+    // Reconnect reconciles the offline mutation
+    client.simulateReconnect();
+    expect(statuses.at(-1)).toBe("connected");
+    expect(entitySnapshots).toHaveLength(2);
+    expect(entitySnapshots[1]?.["light.demo_living_ceiling"]?.state).toBe("on");
+
+    // Reconnect with an explicit resynced snapshot replaces full state dictionary
+    client.simulateDisconnect();
+    client.simulateReconnect({
+      "light.demo_living_ceiling": makeLight("light.demo_living_ceiling", "off"),
+      "light.demo_hallway": makeLight("light.demo_hallway", "on"),
+    });
+
+    expect(entitySnapshots).toHaveLength(3);
+    expect(Object.keys(entitySnapshots[2] ?? {}).sort()).toEqual([
+      "light.demo_hallway",
+      "light.demo_living_ceiling",
+    ]);
+    expect(entitySnapshots[2]?.["light.demo_living_ceiling"]?.state).toBe("off");
+    expect(entitySnapshots[2]?.["light.demo_studio_desk"]).toBeUndefined();
+  });
 });

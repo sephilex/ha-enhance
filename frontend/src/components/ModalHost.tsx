@@ -36,6 +36,7 @@ function EntityModalBody({
   isPending,
 }: EntityModalBodyProps) {
   const toggleLight = useDashboardStore((s) => s.toggleLight);
+  const toggleSwitch = useDashboardStore((s) => s.toggleSwitch);
   const callEntityService = useDashboardStore((s) => s.callEntityService);
   const kind = resolveEntityKind(entityId, binding);
   const label = binding?.label ?? entityId;
@@ -98,7 +99,6 @@ function EntityModalBody({
           <button
             type="button"
             className={styles.controlButton}
-            disabled={isPending}
             aria-busy={isPending}
             onClick={() =>
               void callEntityService(entityId, {
@@ -114,7 +114,6 @@ function EntityModalBody({
           <button
             type="button"
             className={styles.controlButton}
-            disabled={isPending}
             aria-busy={isPending}
             onClick={() =>
               void callEntityService(entityId, {
@@ -134,7 +133,6 @@ function EntityModalBody({
               key={mode}
               type="button"
               aria-pressed={haState?.state === mode}
-              disabled={isPending}
               aria-busy={isPending}
               className={`${styles.controlButton} ${
                 haState?.state === mode ? styles.controlButtonActive : ""
@@ -171,7 +169,6 @@ function EntityModalBody({
           <button
             type="button"
             className={styles.controlButton}
-            disabled={isPending}
             aria-busy={isPending}
             onClick={() =>
               void callEntityService(entityId, {
@@ -186,7 +183,6 @@ function EntityModalBody({
           <button
             type="button"
             className={styles.controlButton}
-            disabled={isPending}
             aria-busy={isPending}
             onClick={() =>
               void callEntityService(entityId, {
@@ -210,15 +206,14 @@ function EntityModalBody({
         <span className={styles.statLabel}>State</span>
         <span className={styles.statValue}>{haState?.state ?? "unknown"}</span>
       </div>
-      {kind === "light" && (
+      {(kind === "light" || kind === "switch") && (
         <div className={styles.controlRow}>
           <button
             type="button"
             aria-pressed={isOn}
-            disabled={isPending}
             aria-busy={isPending}
             className={`${styles.controlButton} ${isOn ? styles.controlButtonActive : ""}`}
-            onClick={() => void toggleLight(entityId)}
+            onClick={() => void (kind === "switch" ? toggleSwitch(entityId) : toggleLight(entityId))}
           >
             {isOn ? "Turn Off" : "Turn On"}
           </button>

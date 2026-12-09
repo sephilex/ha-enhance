@@ -6,14 +6,63 @@ import type {
   HaClientAdapter,
   HaEntityState,
 } from "../contracts";
+import {
+  DEFAULT_LOCALE,
+  disconnectedMidFlight,
+  serviceFailed,
+  serviceTimeout,
+  type Locale,
+} from "../i18n/messages";
 import type { DashboardConfig, FloorConfig } from "../schema/dashboardConfig";
 import { resolveEntityKind } from "./entityHelpers";
+import {
+  computeOptimisticPatch,
+  doesStateConfirmOverride,
+  isStaleEntityUpdate,
+  matchesOptimisticExpectation,
+  projectEntities,
+  resolveDomainTimeoutMs,
+  type OptimisticEntry,
+  type OptimisticTimeoutPolicy,
+} from "./optimisticEngine";
 
 export type ModalMode = "control" | "camera";
 
 export interface ActiveModalState {
   entityId: string;
   mode: ModalMode;
+}
+
+export interface DashboardStoreOptions {
+  optimisticTimeouts?: OptimisticTimeoutPolicy;
+  locale?: Locale;
+}
+
+const MAX_TOASTS = 5;
+
+export interface ToastNotification {
+  id: string;
+  message: string;
+  severity: "error" | "warning" | "info";
+  entityId: string;
+}
+
+function appendToasts(
+  existing: ToastNotification[],
+  incoming: ToastNotification[],
+): ToastNotification[] {
+  const incomingEntities = new Set(incoming.map((toast) => toast.entityId));
+  const filtered = existing.filter((toast) => !incomingEntities.has(toast.entityId));
+  return [...filtered, ...incoming].slice(-MAX_TOASTS);
+}
+
+interface InternalPendingOp {
+  token: string;
+  entityId: string;
+  label: string;
+  timeoutMs: number;
+  timerId: ReturnType<typeof setTimeout> | null;
+  entry: OptimisticEntry | null;
 }
 
 export interface DashboardStoreState {
@@ -23,8 +72,12 @@ export interface DashboardStoreState {
   activeFloorId: string | null;
   connectionStatus: ConnectionStatus;
   entities: Record<string, HaEntityState>;
+  confirmedEntities: Record<string, HaEntityState>;
   activeModal: ActiveModalState | null;
   pendingEntityIds: Record<string, boolean>;
+  pendingTokens: Record<string, string>;
+  toasts: ToastNotification[];
+  locale: Locale;
   assetUrls: Record<string, string>;
 
   initialize: () => Promise<() => void>;
@@ -32,7 +85,10 @@ export interface DashboardStoreState {
   openEntityControl: (entityId: string, mode?: ModalMode) => void;
   closeEntityControl: () => void;
   toggleLight: (entityId: string) => Promise<void>;
+  toggleSwitch: (entityId: string) => Promise<void>;
   callEntityService: (entityId: string, params: CallServiceParams) => Promise<void>;
+  dismissToast: (id: string) => void;
+  setLocale: (locale: Locale) => void;
 }
 
 export type DashboardStore = StoreApi<DashboardStoreState>;
@@ -75,13 +131,73 @@ async function resolveAllAssetUrls(
   return Object.fromEntries(entries);
 }
 
+function extractOverrides(ops: ReadonlyMap<string, InternalPendingOp>): Map<string, OptimisticEntry> {
+  const overrides = new Map<string, OptimisticEntry>();
+  for (const [entityId, op] of ops.entries()) {
+    if (op.entry !== null) {
+      overrides.set(entityId, op.entry);
+    }
+  }
+  return overrides;
+}
+
+function buildPendingFlags(ops: ReadonlyMap<string, InternalPendingOp>): Record<string, boolean> {
+  const flags: Record<string, boolean> = {};
+  for (const entityId of ops.keys()) {
+    flags[entityId] = true;
+  }
+  return flags;
+}
+
+function buildPendingTokens(ops: ReadonlyMap<string, InternalPendingOp>): Record<string, string> {
+  const tokens: Record<string, string> = {};
+  for (const [entityId, op] of ops.entries()) {
+    tokens[entityId] = op.token;
+  }
+  return tokens;
+}
+
+function clearPendingTimer(op: InternalPendingOp | undefined): void {
+  if (op?.timerId !== null && op?.timerId !== undefined) {
+    clearTimeout(op.timerId);
+    op.timerId = null;
+  }
+}
+
 /**
  * Create an isolated Zustand store bound to a specific HaClientAdapter + ConfigLoader.
  */
 export function createDashboardStore(
   haClient: HaClientAdapter,
   configLoader: ConfigLoader,
+  options: DashboardStoreOptions = {},
 ): DashboardStore {
+  const locale: Locale = options.locale ?? DEFAULT_LOCALE;
+  const pendingOperations = new Map<string, InternalPendingOp>();
+  let opSeq = 0;
+  let toastSeq = 0;
+
+  const createToast = (
+    entityId: string,
+    message: string,
+    severity: ToastNotification["severity"],
+  ): ToastNotification => {
+    toastSeq += 1;
+    return {
+      id: `toast-${toastSeq}`,
+      message,
+      severity,
+      entityId,
+    };
+  };
+
+  const clearAllPendingOperations = () => {
+    for (const op of pendingOperations.values()) {
+      clearPendingTimer(op);
+    }
+    pendingOperations.clear();
+  };
+
   return createStore<DashboardStoreState>((set, get) => ({
     config: null,
     loading: true,
@@ -89,17 +205,89 @@ export function createDashboardStore(
     activeFloorId: null,
     connectionStatus: haClient.getConnectionStatus(),
     entities: {},
+    confirmedEntities: {},
     activeModal: null,
     pendingEntityIds: {},
+    pendingTokens: {},
+    toasts: [],
+    locale,
     assetUrls: {},
 
     async initialize() {
       set({ loading: true, error: null });
 
-      const unsubEntities = haClient.subscribeEntities((states) => {
-        set({ entities: states });
+      const unsubEntities = haClient.subscribeEntities((incomingStates) => {
+        const prevConfirmed = get().confirmedEntities;
+        const nextConfirmed: Record<string, HaEntityState> = {};
+
+        for (const [entityId, incoming] of Object.entries(incomingStates)) {
+          const existing = prevConfirmed[entityId];
+          if (isStaleEntityUpdate(incoming, existing)) {
+            if (existing) {
+              nextConfirmed[entityId] = existing;
+            }
+            continue;
+          }
+
+          nextConfirmed[entityId] = incoming;
+
+          const activeOp = pendingOperations.get(entityId);
+          if (activeOp?.entry) {
+            if (doesStateConfirmOverride(incoming, activeOp.entry, existing)) {
+              clearPendingTimer(activeOp);
+              pendingOperations.delete(entityId);
+            } else if (
+              !matchesOptimisticExpectation(
+                incoming,
+                activeOp.entry.expectedState,
+                activeOp.entry.expectedAttributes,
+              )
+            ) {
+              activeOp.entry.sawIntermediateMismatch = true;
+            }
+          }
+        }
+
+        set({
+          confirmedEntities: nextConfirmed,
+          entities: projectEntities(nextConfirmed, extractOverrides(pendingOperations)),
+          pendingEntityIds: buildPendingFlags(pendingOperations),
+          pendingTokens: buildPendingTokens(pendingOperations),
+        });
       });
+
       const unsubConnection = haClient.subscribeConnection((status) => {
+        const prevStatus = get().connectionStatus;
+        const lostConnectionMidFlight =
+          prevStatus === "connected" &&
+          (status === "disconnected" || status === "reconnecting" || status === "error");
+
+        if (lostConnectionMidFlight && pendingOperations.size > 0) {
+          const currentLocale = get().locale;
+          const rollbackToasts: ToastNotification[] = [];
+          for (const op of pendingOperations.values()) {
+            clearPendingTimer(op);
+            rollbackToasts.push(
+              createToast(
+                op.entityId,
+                disconnectedMidFlight({ label: op.label }, currentLocale),
+                "error",
+              ),
+            );
+          }
+          pendingOperations.clear();
+
+          const confirmedNow = get().confirmedEntities;
+          set((state) => ({
+            connectionStatus: status,
+            entities: confirmedNow,
+            pendingEntityIds: {},
+            pendingTokens: {},
+            toasts: appendToasts(state.toasts, rollbackToasts),
+          }));
+          return;
+        }
+
         set({ connectionStatus: status });
       });
 
@@ -132,6 +320,7 @@ export function createDashboardStore(
         active = false;
         unsubEntities();
         unsubConnection();
+        clearAllPendingOperations();
       };
     },
 
@@ -168,24 +357,122 @@ export function createDashboardStore(
       });
     },
 
-    async callEntityService(entityId: string, params: CallServiceParams) {
+    async toggleSwitch(entityId: string) {
+      await get().callEntityService(entityId, {
+        domain: "switch",
+        service: "toggle",
+        target: { entity_id: entityId },
+      });
+    },
+
+    dismissToast(id: string) {
       set((state) => ({
-        error: null,
-        pendingEntityIds: { ...state.pendingEntityIds, [entityId]: true },
+        toasts: state.toasts.filter((toast) => toast.id !== id),
       }));
+    },
+
+    setLocale(nextLocale: Locale) {
+      if (get().locale !== nextLocale) {
+        set({ locale: nextLocale });
+      }
+    },
+
+    async callEntityService(entityId: string, params: CallServiceParams) {
+      const stateNow = get();
+      const binding = stateNow.config?.entities.find((item) => item.entityId === entityId);
+      const domain = params.domain || resolveEntityKind(entityId, binding);
+      const label = binding?.label ?? entityId;
+      const currentEffective = stateNow.entities[entityId];
+      const prevConfirmed = stateNow.confirmedEntities[entityId];
+      const patch = computeOptimisticPatch(currentEffective, entityId, params);
+
+      const previousOp = pendingOperations.get(entityId);
+      clearPendingTimer(previousOp);
+
+      opSeq += 1;
+      const token = `op-${opSeq}`;
+      const timeoutMs = resolveDomainTimeoutMs(domain, options.optimisticTimeouts);
+
+      const entry: OptimisticEntry | null = patch
+        ? {
+            entityId,
+            token,
+            domain,
+            label,
+            timeoutMs,
+            optimisticEntity: patch.optimisticEntity,
+            expectedState: patch.expectedState,
+            expectedAttributes: patch.expectedAttributes,
+            previousConfirmedState: prevConfirmed?.state,
+            previousConfirmedUpdatedAt: prevConfirmed?.last_updated,
+            previousConfirmedAttributes: prevConfirmed ? { ...prevConfirmed.attributes } : undefined,
+            sawIntermediateMismatch: false,
+          }
+        : null;
+
+      const timerId = setTimeout(() => {
+        const currentOp = pendingOperations.get(entityId);
+        if (!currentOp || currentOp.token !== token) {
+          return;
+        }
+        pendingOperations.delete(entityId);
+        const confirmedNow = get().confirmedEntities;
+        const message = serviceTimeout({ label, timeoutMs }, get().locale);
+        set((state) => ({
+          entities: projectEntities(confirmedNow, extractOverrides(pendingOperations)),
+          pendingEntityIds: buildPendingFlags(pendingOperations),
+          pendingTokens: buildPendingTokens(pendingOperations),
+          toasts: appendToasts(state.toasts, [createToast(entityId, message, "warning")]),
+        }));
+      }, timeoutMs);
+
+      pendingOperations.set(entityId, {
+        token,
+        entityId,
+        label,
+        timeoutMs,
+        timerId,
+        entry,
+      });
+
+      set({
+        error: null,
+        entities: projectEntities(stateNow.confirmedEntities, extractOverrides(pendingOperations)),
+        pendingEntityIds: buildPendingFlags(pendingOperations),
+        pendingTokens: buildPendingTokens(pendingOperations),
+      });
 
       try {
         await haClient.callService(params);
+
+        const currentOp = pendingOperations.get(entityId);
+        if (currentOp && currentOp.token === token && currentOp.entry === null) {
+          clearPendingTimer(currentOp);
+          pendingOperations.delete(entityId);
+          const confirmedNow = get().confirmedEntities;
+          set({
+            entities: projectEntities(confirmedNow, extractOverrides(pendingOperations)),
+            pendingEntityIds: buildPendingFlags(pendingOperations),
+            pendingTokens: buildPendingTokens(pendingOperations),
+          });
+        }
       } catch (err) {
-        set({
-          error: err instanceof Error ? err.message : "Service call failed",
-        });
-      } finally {
-        set((state) => {
-          const nextPending = { ...state.pendingEntityIds };
-          delete nextPending[entityId];
-          return { pendingEntityIds: nextPending };
-        });
+        const currentOp = pendingOperations.get(entityId);
+        if (!currentOp || currentOp.token !== token) {
+          return;
+        }
+        clearPendingTimer(currentOp);
+        pendingOperations.delete(entityId);
+
+        const reason = err instanceof Error ? err.message : "Service call failed";
+        const message = serviceFailed({ label, reason }, get().locale);
+        const confirmedNow = get().confirmedEntities;
+        set((state) => ({
+          entities: projectEntities(confirmedNow, extractOverrides(pendingOperations)),
+          pendingEntityIds: buildPendingFlags(pendingOperations),
+          pendingTokens: buildPendingTokens(pendingOperations),
+          toasts: appendToasts(state.toasts, [createToast(entityId, message, "error")]),
+        }));
       }
     },
   }));

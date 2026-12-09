@@ -260,7 +260,7 @@ describe("Walking skeleton dashboard E2E", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Config fetch failed");
   });
 
-  it("marks pending light controls busy, updates connection badge, and leaves light state unflipped on service rejection", async () => {
+  it("flips light optimistically while keeping control clickable, updates connection badge, and rolls back with toast on service rejection", async () => {
     const user = userEvent.setup();
     const configLoader = new DemoConfigLoader("/");
     const haClient = createDemoHaClient(configLoader);
@@ -282,9 +282,9 @@ describe("Walking skeleton dashboard E2E", () => {
 
     await user.click(livingCeilingPin);
 
-    expect(livingCeilingPin).toBeDisabled();
+    expect(livingCeilingPin).not.toBeDisabled();
     expect(livingCeilingPin).toHaveAttribute("aria-busy", "true");
-    expect(livingCeilingPin).toHaveAttribute("aria-pressed", "true");
+    expect(livingCeilingPin).toHaveAttribute("aria-pressed", "false");
 
     expect(haClient.getPendingServiceCalls()).toHaveLength(1);
     haClient.getPendingServiceCalls()[0]?.reject(new Error("Bridge unreachable"));

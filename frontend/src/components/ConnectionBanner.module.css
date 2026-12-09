@@ -1,0 +1,75 @@
+.bannerRegion {
+  position: fixed;
+  top: 1rem;
+  left: 0;
+  right: 0;
+  z-index: 20;
+  display: flex;
+  justify-content: center;
+  padding: 0 1rem;
+  pointer-events: none;
+}
+
+.banner {
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  max-width: min(560px, 100%);
+  padding: 0.6rem 1rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-accent-amber-border);
+  background: var(--color-surface-glass-strong);
+  color: var(--color-accent-amber-bright);
+  font-size: 0.88rem;
+  font-weight: 500;
+  line-height: 1.4;
+  box-shadow: var(--shadow-glass);
+}
+
+.bannerError {
+  border-color: rgba(239, 68, 68, 0.65);
+  background: rgba(69, 10, 10, 0.92);
+  color: #fecaca;
+}
+
+.indicator {
+  width: 9px;
+  height: 9px;
+  border-radius: var(--radius-pill);
+  flex-shrink: 0;
+  background: var(--color-status-warning);
+}
+
+.indicatorPulse {
+  animation: bannerIndicatorPulse 1.8s ease-in-out infinite;
+}
+
+.indicatorError {
+  background: var(--color-status-danger);
+}
+
+@supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  .banner {
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+  }
+}
+
+@keyframes bannerIndicatorPulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.85);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .indicatorPulse {
+    animation: none;
+  }
+}

@@ -36,6 +36,7 @@ export function Floorplan2DViewport({ activeFloorId }: ViewportSlotProps) {
   const pendingEntityIds = useDashboardStore((s) => s.pendingEntityIds);
   const assetUrls = useDashboardStore((s) => s.assetUrls);
   const toggleLight = useDashboardStore((s) => s.toggleLight);
+  const toggleSwitch = useDashboardStore((s) => s.toggleSwitch);
   const openEntityControl = useDashboardStore((s) => s.openEntityControl);
 
   const activeFloor = config?.floors.find((floor) => floor.id === activeFloorId) ?? null;
@@ -59,6 +60,10 @@ export function Floorplan2DViewport({ activeFloorId }: ViewportSlotProps) {
   const handleEntityClick = (entity: EntityBinding) => {
     if (entity.kind === "light" && entity.quickControl !== false) {
       void toggleLight(entity.entityId);
+      return;
+    }
+    if (entity.kind === "switch" && entity.quickControl !== false) {
+      void toggleSwitch(entity.entityId);
       return;
     }
     openEntityControl(entity.entityId);
@@ -103,7 +108,7 @@ export function Floorplan2DViewport({ activeFloorId }: ViewportSlotProps) {
             if (!v2d) return null;
 
             const haState = entities[entity.entityId];
-            const isLight = entity.kind === "light";
+            const isToggleEntity = entity.kind === "light" || entity.kind === "switch";
             const isActive = isEntityActiveState(entity.kind, haState?.state);
             const isPending = Boolean(pendingEntityIds[entity.entityId]);
             const stateLabel = formatPinState(entity, haState);
@@ -117,9 +122,8 @@ export function Floorplan2DViewport({ activeFloorId }: ViewportSlotProps) {
                 <button
                   type="button"
                   className={`${styles.pinButton} ${isActive ? styles.pinButtonActive : ""}`}
-                  aria-pressed={isLight ? haState?.state === "on" : undefined}
-                  aria-busy={isLight ? isPending : undefined}
-                  disabled={isLight ? isPending : false}
+                  aria-pressed={isToggleEntity ? haState?.state === "on" : undefined}
+                  aria-busy={isToggleEntity || isPending ? isPending : undefined}
                   onClick={() => handleEntityClick(entity)}
                 >
                   <span

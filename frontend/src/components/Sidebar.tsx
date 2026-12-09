@@ -43,6 +43,7 @@ export function Sidebar() {
   const pendingEntityIds = useDashboardStore((s) => s.pendingEntityIds);
   const setActiveFloor = useDashboardStore((s) => s.setActiveFloor);
   const toggleLight = useDashboardStore((s) => s.toggleLight);
+  const toggleSwitch = useDashboardStore((s) => s.toggleSwitch);
   const openEntityControl = useDashboardStore((s) => s.openEntityControl);
 
   if (!config) {
@@ -124,7 +125,7 @@ export function Sidebar() {
           <ul className={styles.deviceList}>
             {floorEntities.map((entity) => {
               const haState = entities[entity.entityId];
-              const isLight = entity.kind === "light";
+              const isToggleable = entity.kind === "light" || entity.kind === "switch";
               const isOn = haState?.state === "on";
               const isPending = Boolean(pendingEntityIds[entity.entityId]);
 
@@ -132,14 +133,17 @@ export function Sidebar() {
                 <li key={entity.id} className={styles.deviceItem}>
                   <span className={styles.deviceName}>{entity.label}</span>
                   <div className={styles.deviceActions}>
-                    {isLight && (
+                    {isToggleable && (
                       <button
                         type="button"
                         aria-pressed={isOn}
                         aria-busy={isPending}
-                        disabled={isPending}
                         className={`${styles.actionButton} ${isOn ? styles.actionButtonPressed : ""}`}
-                        onClick={() => void toggleLight(entity.entityId)}
+                        onClick={() =>
+                          void (entity.kind === "switch"
+                            ? toggleSwitch(entity.entityId)
+                            : toggleLight(entity.entityId))
+                        }
                       >
                         {isOn ? "On" : "Off"}{" "}
                         <span className="visually-hidden">toggle {entity.label}</span>

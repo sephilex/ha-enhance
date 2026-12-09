@@ -1,16 +1,22 @@
-import { useEffect, useMemo, type ComponentType } from "react";
+import { useEffect, useMemo, useState, type ComponentType } from "react";
+import { ConnectionBanner } from "./components/ConnectionBanner";
 import { MainCanvasSlot, type ViewportSlotProps } from "./components/MainCanvasSlot";
 import { ModalHost } from "./components/ModalHost";
 import { Sidebar } from "./components/Sidebar";
+import { ToastHost } from "./components/ToastHost";
 import type { ConfigLoader, HaClientAdapter } from "./contracts";
+import { DEFAULT_LOCALE, type Locale } from "./i18n/messages";
 import { DashboardProvider, useDashboardStore } from "./state/DashboardContext";
 import { createDashboardStore } from "./state/createDashboardStore";
+import type { OptimisticTimeoutPolicy } from "./state/optimisticEngine";
 import styles from "./App.module.css";
 
 export interface AppProps {
   haClient: HaClientAdapter;
   configLoader: ConfigLoader;
   viewport?: ComponentType<ViewportSlotProps>;
+  optimisticTimeouts?: OptimisticTimeoutPolicy;
+  locale?: Locale;
 }
 
 function DashboardShell({ viewport }: { viewport?: ComponentType<ViewportSlotProps> }) {
@@ -38,7 +44,9 @@ function DashboardShell({ viewport }: { viewport?: ComponentType<ViewportSlotPro
     <div className={styles.shell}>
       <Sidebar />
       <MainCanvasSlot viewport={viewport} />
+      <ConnectionBanner />
       <ModalHost />
+      <ToastHost />
       {error && (
         <div role="alert" className={styles.errorBanner}>
           {error}
@@ -48,11 +56,24 @@ function DashboardShell({ viewport }: { viewport?: ComponentType<ViewportSlotPro
   );
 }
 
-export default function App({ haClient, configLoader, viewport }: AppProps) {
+export default function App({
+  haClient,
+  configLoader,
+  viewport,
+  optimisticTimeouts,
+  locale,
+}: AppProps) {
+  // Timeout policy is captured once at mount so inline object literals do not rebuild the store or drop WS.
+  const [initialOptions] = useState(() => ({ optimisticTimeouts, locale }));
+
   const store = useMemo(
-    () => createDashboardStore(haClient, configLoader),
-    [haClient, configLoader],
+    () => createDashboardStore(haClient, configLoader, initialOptions),
+    [haClient, configLoader, initialOptions],
   );
+
+  useEffect(() => {
+    store.getState().setLocale(locale ?? DEFAULT_LOCALE);
+  }, [store, locale]);
 
   useEffect(() => {
     let cancelled = false;
