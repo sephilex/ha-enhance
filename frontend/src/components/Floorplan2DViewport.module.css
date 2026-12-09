@@ -14,6 +14,57 @@
   flex-wrap: wrap;
 }
 
+.headerInfo {
+  display: flex;
+  align-items: baseline;
+  gap: 0.85rem;
+  flex-wrap: wrap;
+}
+
+.zoomControls {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.25rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-surface-glass);
+}
+
+@supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  .zoomControls {
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+  }
+}
+
+.zoomButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: 44px;
+  min-inline-size: 44px;
+  padding: 0.4rem 0.75rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-surface-card);
+  color: var(--color-text-primary);
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.zoomButton:hover:not(:disabled) {
+  background: var(--color-surface-card-hover);
+  border-color: var(--color-border-strong);
+}
+
+.zoomButton:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .floorHeading {
   font-size: 1.125rem;
   font-weight: 600;
@@ -37,19 +88,37 @@
   border: 1px solid var(--color-border-subtle);
   background: var(--color-surface-glass);
   box-shadow: var(--shadow-glass);
+  touch-action: none;
+}
+
+.transformLayer {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.compositeLayer {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  isolation: isolate;
 }
 
 .baseImage {
   display: block;
   width: 100%;
-  height: auto;
+  height: 100%;
+  object-fit: fill;
   user-select: none;
+  -webkit-user-select: none;
 }
 
 .overlayLayer {
   position: absolute;
-  pointer-events: none;
   display: block;
+  object-fit: fill;
+  pointer-events: none;
+  transition: opacity 180ms ease;
 }
 
 .entityLayer {
@@ -131,7 +200,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pinButton {
+  .overlayLayer,
+  .pinButton,
+  .zoomButton {
     transition: none;
   }
 }
