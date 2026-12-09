@@ -1,5 +1,10 @@
 import type { HaEntityState } from "../contracts";
-import type { DashboardConfig } from "../schema/dashboardConfig";
+import { FloorManifestV1Schema, type DashboardConfig } from "../schema/dashboardConfig";
+import groundManifestRaw from "./manifests/ground.manifest.json";
+import upperManifestRaw from "./manifests/upper.manifest.json";
+
+const groundManifest = FloorManifestV1Schema.parse(groundManifestRaw);
+const upperManifest = FloorManifestV1Schema.parse(upperManifestRaw);
 
 export const DEMO_DASHBOARD_CONFIG: DashboardConfig = {
   schemaVersion: 1,
@@ -13,36 +18,11 @@ export const DEMO_DASHBOARD_CONFIG: DashboardConfig = {
       name: "Ground Floor",
       order: 0,
       v2d: {
-        baseImage: "demo/ground-floor.svg",
-        floorPlanImage: "demo/ground-floor.svg",
-        sourceWidth: 1600,
-        sourceHeight: 1000,
-        overlays: [
-          {
-            id: "overlay-living-ceiling",
-            entityId: "light.demo_living_ceiling",
-            image: "demo/overlay-living-ceiling.svg",
-            cropX: 196,
-            cropY: 180,
-            width: 600,
-            height: 480,
-            sourceWidth: 1600,
-            sourceHeight: 1000,
-            blendMode: "screen",
-          },
-          {
-            id: "overlay-kitchen-island",
-            entityId: "light.demo_kitchen_island",
-            image: "demo/overlay-kitchen-island.svg",
-            cropX: 850,
-            cropY: 170,
-            width: 540,
-            height: 420,
-            sourceWidth: 1600,
-            sourceHeight: 1000,
-            blendMode: "screen",
-          },
-        ],
+        baseImage: groundManifest.baseImage,
+        floorPlanImage: groundManifest.baseImage,
+        sourceWidth: groundManifest.sourceWidth,
+        sourceHeight: groundManifest.sourceHeight,
+        overlays: groundManifest.overlays,
       },
     },
     {
@@ -50,36 +30,11 @@ export const DEMO_DASHBOARD_CONFIG: DashboardConfig = {
       name: "Upper Floor",
       order: 1,
       v2d: {
-        baseImage: "demo/upper-floor.svg",
-        floorPlanImage: "demo/upper-floor.svg",
-        sourceWidth: 1600,
-        sourceHeight: 1000,
-        overlays: [
-          {
-            id: "overlay-studio-desk",
-            entityId: "light.demo_studio_desk",
-            image: "demo/overlay-studio-desk.svg",
-            cropX: 220,
-            cropY: 200,
-            width: 520,
-            height: 420,
-            sourceWidth: 1600,
-            sourceHeight: 1000,
-            blendMode: "screen",
-          },
-          {
-            id: "overlay-bedroom-lamp",
-            entityId: "light.demo_bedroom_lamp",
-            image: "demo/overlay-bedroom-lamp.svg",
-            cropX: 976,
-            cropY: 330,
-            width: 480,
-            height: 420,
-            sourceWidth: 1600,
-            sourceHeight: 1000,
-            blendMode: "screen",
-          },
-        ],
+        baseImage: upperManifest.baseImage,
+        floorPlanImage: upperManifest.baseImage,
+        sourceWidth: upperManifest.sourceWidth,
+        sourceHeight: upperManifest.sourceHeight,
+        overlays: upperManifest.overlays,
       },
     },
   ],

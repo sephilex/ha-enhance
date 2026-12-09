@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "floorId": "ground",
+  "baseImage": "demo/ground-floor.svg",
+  "sourceWidth": 1600,
+  "sourceHeight": 1000,
+  "overlays": [
+    {
+      "id": "overlay-living-ceiling",
+      "entityId": "light.demo_living_ceiling",
+      "image": "demo/overlay-living-ceiling.8ef629a8e3.webp",
+      "cropX": 198,
+      "cropY": 182,
+      "width": 596,
+      "height": 476,
+      "sourceWidth": 1600,
+      "sourceHeight": 1000,
+      "blendMode": "screen"
+    },
+    {
+      "id": "overlay-kitchen-island",
+      "entityId": "light.demo_kitchen_island",
+      "image": "demo/overlay-kitchen-island.3f63aaecad.webp",
+      "cropX": 852,
+      "cropY": 172,
+      "width": 536,
+      "height": 416,
+      "sourceWidth": 1600,
+      "sourceHeight": 1000,
+      "blendMode": "screen"
+    }
+  ],
+  "anchors": [
+    {
+      "id": "overlay-living-ceiling",
+      "x": 0.31,
+      "y": 0.42,
+      "entityId": "light.demo_living_ceiling",
+      "label": "Living Ceiling"
+    },
+    {
+      "id": "overlay-kitchen-island",
+      "x": 0.7,
+      "y": 0.38,
+      "entityId": "light.demo_kitchen_island",
+      "label": "Kitchen Island"
+    }
+  ]
+}
