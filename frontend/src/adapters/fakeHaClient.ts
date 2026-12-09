@@ -178,12 +178,20 @@ export class FakeHaClient implements HaClientAdapter {
   }
 
   setEntityState(entityId: string, state: HaEntityState): void {
+    this.setOfflineEntityState(entityId, state);
+    this.notifyEntities();
+  }
+
+  /**
+   * Mutate cached entity state quietly while disconnected to simulate remote HA updates
+   * that reconcile upon reconnect.
+   */
+  setOfflineEntityState(entityId: string, state: HaEntityState): void {
     this.states[entityId] = {
       ...state,
       entity_id: state.entity_id || entityId,
       attributes: { ...state.attributes },
     };
-    this.notifyEntities();
   }
 
   getServiceCalls(): CallServiceParams[] {
@@ -213,8 +221,12 @@ export class FakeHaClient implements HaClientAdapter {
     this.emitConnectionStatus("disconnected");
   }
 
-  simulateReconnect(): void {
+  simulateReconnect(resyncedStates?: Record<string, HaEntityState>): void {
+    if (resyncedStates !== undefined) {
+      this.states = cloneStates(resyncedStates);
+    }
     this.emitConnectionStatus("connected");
+    this.notifyEntities();
   }
 
   private notifyEntities(): void {
