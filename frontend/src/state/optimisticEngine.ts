@@ -3,6 +3,7 @@ import type { CallServiceParams, HaEntityState } from "../contracts";
 export const DEFAULT_DOMAIN_TIMEOUTS_MS: Record<string, number> = {
   light: 3000,
   switch: 3000,
+  input_boolean: 3000,
   climate: 6000,
   cover: 15000,
   default: 5000,
@@ -88,6 +89,45 @@ export function computeOptimisticPatch(
       };
 
   const { domain, service, serviceData } = params;
+
+  if (domain === "input_boolean") {
+    if (service === "toggle") {
+      if (currentEffective?.state !== "on" && currentEffective?.state !== "off") {
+        return null;
+      }
+      const nextState = currentEffective.state === "on" ? "off" : "on";
+      return {
+        optimisticEntity: {
+          ...base,
+          state: nextState,
+        },
+        expectedState: nextState,
+        expectedAttributes: {},
+      };
+    }
+
+    if (service === "turn_on") {
+      return {
+        optimisticEntity: {
+          ...base,
+          state: "on",
+        },
+        expectedState: "on",
+        expectedAttributes: {},
+      };
+    }
+
+    if (service === "turn_off") {
+      return {
+        optimisticEntity: {
+          ...base,
+          state: "off",
+        },
+        expectedState: "off",
+        expectedAttributes: {},
+      };
+    }
+  }
 
   if (domain === "light" || domain === "switch") {
     if (service === "toggle") {
@@ -176,7 +216,7 @@ export function computeOptimisticPatch(
     }
 
     if (service === "set_cover_position" && typeof serviceData?.position === "number") {
-      const position = serviceData.position;
+      const position = Math.max(0, Math.min(100, serviceData.position));
       const nextState = position <= 0 ? "closed" : "open";
       return {
         optimisticEntity: {
@@ -190,6 +230,10 @@ export function computeOptimisticPatch(
         expectedState: nextState,
         expectedAttributes: { current_position: position },
       };
+    }
+
+    if (service === "stop_cover") {
+      return null;
     }
   }
 
@@ -205,8 +249,51 @@ export function computeOptimisticPatch(
       };
     }
 
-    if (service === "set_temperature" && typeof serviceData?.temperature === "number") {
-      const targetTemp = serviceData.temperature;
+    if (service === "set_temperature") {
+      if (typeof serviceData?.temperature === "number") {
+        const targetTemp = serviceData.temperature;
+        const projectedState = currentEffective?.state ?? "auto";
+        return {
+          optimisticEntity: {
+            ...base,
+            state: projectedState,
+            attributes: {
+              ...base.attributes,
+              temperature: targetTemp,
+            },
+          },
+          expectedState: currentEffective?.state ?? null,
+          expectedAttributes: { temperature: targetTemp },
+        };
+      }
+
+      const hasLow = typeof serviceData?.target_temp_low === "number";
+      const hasHigh = typeof serviceData?.target_temp_high === "number";
+      if (hasLow || hasHigh) {
+        const nextAttributes = { ...base.attributes };
+        const expectedAttributes: Record<string, unknown> = {};
+        if (hasLow) {
+          nextAttributes.target_temp_low = serviceData.target_temp_low;
+          expectedAttributes.target_temp_low = serviceData.target_temp_low;
+        }
+        if (hasHigh) {
+          nextAttributes.target_temp_high = serviceData.target_temp_high;
+          expectedAttributes.target_temp_high = serviceData.target_temp_high;
+        }
+        const projectedState = currentEffective?.state ?? "auto";
+        return {
+          optimisticEntity: {
+            ...base,
+            state: projectedState,
+            attributes: nextAttributes,
+          },
+          expectedState: currentEffective?.state ?? null,
+          expectedAttributes,
+        };
+      }
+    }
+
+    if (service === "set_fan_mode" && typeof serviceData?.fan_mode === "string") {
       const projectedState = currentEffective?.state ?? "auto";
       return {
         optimisticEntity: {
@@ -214,11 +301,11 @@ export function computeOptimisticPatch(
           state: projectedState,
           attributes: {
             ...base.attributes,
-            temperature: targetTemp,
+            fan_mode: serviceData.fan_mode,
           },
         },
         expectedState: currentEffective?.state ?? null,
-        expectedAttributes: { temperature: targetTemp },
+        expectedAttributes: { fan_mode: serviceData.fan_mode },
       };
     }
   }
@@ -241,6 +328,46 @@ export function isStaleEntityUpdate(
   return incomingTs < existingTs;
 }
 
+function doesAttributeMatch(
+  key: string,
+  actual: unknown,
+  expected: unknown,
+  attributes: Record<string, unknown> | undefined,
+): boolean {
+  if (
+    typeof actual !== "number" ||
+    typeof expected !== "number" ||
+    !Number.isFinite(actual) ||
+    !Number.isFinite(expected)
+  ) {
+    return Object.is(actual, expected);
+  }
+
+  switch (key) {
+    case "brightness":
+      return Math.abs(actual - expected) <= 3;
+    case "color_temp_kelvin":
+      if (actual > 0 && expected > 0) {
+        return Math.abs(1_000_000 / actual - 1_000_000 / expected) <= 1.5;
+      }
+      return Object.is(actual, expected);
+    case "current_position":
+      return Math.abs(actual - expected) <= 2;
+    case "temperature":
+    case "target_temp_low":
+    case "target_temp_high": {
+      const step =
+        typeof attributes?.target_temp_step === "number" && attributes.target_temp_step > 0
+          ? attributes.target_temp_step
+          : 0.5;
+      const tolerance = Math.max(0.25, step / 2);
+      return Math.abs(actual - expected) <= tolerance;
+    }
+    default:
+      return Object.is(actual, expected);
+  }
+}
+
 /**
  * Check whether an entity snapshot matches the expected state and attributes of an optimistic entry.
  */
@@ -256,7 +383,7 @@ export function matchesOptimisticExpectation(
     return false;
   }
   for (const [key, value] of Object.entries(expectedAttributes)) {
-    if (!Object.is(candidate.attributes[key], value)) {
+    if (!doesAttributeMatch(key, candidate.attributes[key], value, candidate.attributes)) {
       return false;
     }
   }
@@ -279,7 +406,12 @@ export function doesStateConfirmOverride(
     entry.expectedState !== null &&
     entry.previousConfirmedState === entry.expectedState &&
     Object.entries(entry.expectedAttributes).every(([key, value]) =>
-      Object.is(entry.previousConfirmedAttributes?.[key], value),
+      doesAttributeMatch(
+        key,
+        entry.previousConfirmedAttributes?.[key],
+        value,
+        entry.previousConfirmedAttributes,
+      ),
     );
 
   const observedIntermediate =

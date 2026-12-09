@@ -146,6 +146,9 @@
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
   transition: transform 140ms ease, border-color 140ms ease, background-color 140ms ease;
 }

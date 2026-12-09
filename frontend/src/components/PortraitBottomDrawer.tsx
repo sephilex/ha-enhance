@@ -8,12 +8,9 @@ import {
   type ReactNode,
 } from "react";
 import { useDashboardStore } from "../state/DashboardContext";
+import { resolveActiveFloorState } from "../state/selectors";
 import styles from "./PortraitBottomDrawer.module.css";
-import {
-  QuickControlsSlot,
-  SummarySlot,
-  resolveActiveFloorState,
-} from "./ShellSections";
+import { QuickControlsSlot, SummarySlot } from "./ShellSections";
 
 export interface PortraitBottomDrawerProps {
   summarySlot?: ReactNode;

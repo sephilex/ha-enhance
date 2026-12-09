@@ -2,14 +2,13 @@ import type { ReactNode } from "react";
 import type { ConnectionStatus, HaEntityState } from "../contracts";
 import { getEntityHealthStatus } from "../diagnostics/missingEntities";
 import { getDiagnosticsMessages } from "../i18n/messages";
-import type {
-  DashboardConfig,
-  EntityBinding,
-  FloorConfig,
-  SummaryWidget,
-} from "../schema/dashboardConfig";
+import type { SummaryWidget } from "../schema/dashboardConfig";
 import { useDashboardStore } from "../state/DashboardContext";
+import { resolveActiveFloorState, type ActiveFloorState } from "../state/selectors";
+import { FloorEnvironmentSummary, hasVisibleFloorEnvironment } from "./FloorEnvironmentSummary";
+import { LightSummaryControls } from "./LightSummaryControls";
 import topBarStyles from "./PortraitTopBar.module.css";
+import { QuickControlTiles } from "./QuickControlTiles";
 import styles from "./Sidebar.module.css";
 
 function formatConnectionLabel(status: ConnectionStatus): string {
@@ -44,29 +43,7 @@ function formatSummaryValue(widget: SummaryWidget, entityState: HaEntityState | 
   return widget.unit ? `${entityState.state}${widget.unit}` : entityState.state;
 }
 
-export interface ActiveFloorState {
-  floors: FloorConfig[];
-  activeFloor: FloorConfig | null;
-  floorEntities: EntityBinding[];
-}
-
-/**
- * Resolve sorted floors, active floor, and active floor entity bindings from dashboard config.
- */
-export function resolveActiveFloorState(
-  config: DashboardConfig | null,
-  activeFloorId: string | null,
-): ActiveFloorState {
-  if (!config) {
-    return { floors: [], activeFloor: null, floorEntities: [] };
-  }
-  const floors = [...config.floors].sort((a, b) => a.order - b.order);
-  const activeFloor = floors.find((floor) => floor.id === activeFloorId) ?? floors[0] ?? null;
-  const floorEntities = activeFloor
-    ? config.entities.filter((entity) => entity.floorId === activeFloor.id)
-    : [];
-  return { floors, activeFloor, floorEntities };
-}
+export { resolveActiveFloorState, type ActiveFloorState };
 
 export interface ConnectionStatusPillProps {
   className?: string;
@@ -154,6 +131,7 @@ export interface SummarySlotProps {
  */
 export function SummarySlot({ extra }: SummarySlotProps) {
   const config = useDashboardStore((s) => s.config);
+  const activeFloorId = useDashboardStore((s) => s.activeFloorId);
   const entities = useDashboardStore((s) => s.entities);
   const confirmedEntities = useDashboardStore((s) => s.confirmedEntities);
   const hasEntitySnapshot = useDashboardStore((s) => s.hasEntitySnapshot);
@@ -161,13 +139,15 @@ export function SummarySlot({ extra }: SummarySlotProps) {
   const openEntityControl = useDashboardStore((s) => s.openEntityControl);
   const diagMessages = getDiagnosticsMessages(locale);
 
+  const { activeFloor } = resolveActiveFloorState(config, activeFloorId);
   const widgets = config?.summaryWidgets ?? [];
-  if (widgets.length === 0 && !extra) {
+  const hasEnvironment = hasVisibleFloorEnvironment(activeFloor?.environment, entities);
+  if (widgets.length === 0 && !hasEnvironment && !extra) {
     return null;
   }
 
   return (
-    <div>
+    <div className={styles.sectionStack}>
       <h2 className={styles.sectionHeading}>Overview</h2>
       {widgets.length > 0 && (
         <ul className={styles.widgetList}>
@@ -212,6 +192,7 @@ export function SummarySlot({ extra }: SummarySlotProps) {
           })}
         </ul>
       )}
+      <FloorEnvironmentSummary />
       {extra}
     </div>
   );
@@ -243,10 +224,11 @@ export function QuickControlsSlot({ extra }: QuickControlsSlotProps) {
   }
 
   return (
-    <div>
+    <div className={styles.sectionStack}>
       {activeFloor && (
         <>
           <h2 className={styles.sectionHeading}>{activeFloor.name} Devices</h2>
+          <LightSummaryControls />
           <ul className={styles.deviceList}>
             {floorEntities.map((entity) => {
               const haState = entities[entity.entityId];
@@ -309,6 +291,7 @@ export function QuickControlsSlot({ extra }: QuickControlsSlotProps) {
               );
             })}
           </ul>
+          <QuickControlTiles />
         </>
       )}
       {extra}

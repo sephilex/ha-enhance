@@ -3,6 +3,9 @@ import type { CameraCapabilities, HaEntityState } from "../contracts";
 import type { EntityBinding } from "../schema/dashboardConfig";
 import { useDashboardStore, useHaClient } from "../state/DashboardContext";
 import { resolveEntityKind } from "../state/entityHelpers";
+import { ClimateControlPanel } from "./ClimateControlPanel";
+import { CoverControlPanel } from "./CoverControlPanel";
+import { LightControlPanel } from "./LightControlPanel";
 import styles from "./ModalHost.module.css";
 
 function outsideDialogRect(event: PointerEvent, dialog: HTMLDialogElement): boolean {
@@ -35,9 +38,7 @@ function EntityModalBody({
   cameraState,
   isPending,
 }: EntityModalBodyProps) {
-  const toggleLight = useDashboardStore((s) => s.toggleLight);
   const toggleSwitch = useDashboardStore((s) => s.toggleSwitch);
-  const callEntityService = useDashboardStore((s) => s.callEntityService);
   const kind = resolveEntityKind(entityId, binding);
   const label = binding?.label ?? entityId;
 
@@ -74,127 +75,26 @@ function EntityModalBody({
     );
   }
 
-  if (kind === "climate") {
-    const currentTemp =
-      typeof haState?.attributes.current_temperature === "number"
-        ? haState.attributes.current_temperature
-        : null;
-    const targetTemp =
-      typeof haState?.attributes.temperature === "number"
-        ? haState.attributes.temperature
-        : 22;
-    const modes = Array.isArray(haState?.attributes.hvac_modes)
-      ? (haState.attributes.hvac_modes as string[])
-      : ["off", "cool", "heat", "auto"];
-
+  if (kind === "light") {
     return (
       <div className={styles.body}>
-        <div className={styles.statRow}>
-          <span className={styles.statLabel}>Current / Target</span>
-          <span className={styles.statValue}>
-            {currentTemp !== null ? `${currentTemp}°C` : "—"} / {targetTemp}°C
-          </span>
-        </div>
-        <div className={styles.controlRow}>
-          <button
-            type="button"
-            className={styles.controlButton}
-            aria-busy={isPending}
-            onClick={() =>
-              void callEntityService(entityId, {
-                domain: "climate",
-                service: "set_temperature",
-                serviceData: { temperature: targetTemp - 1 },
-                target: { entity_id: entityId },
-              })
-            }
-          >
-            Cooler (-1°C)
-          </button>
-          <button
-            type="button"
-            className={styles.controlButton}
-            aria-busy={isPending}
-            onClick={() =>
-              void callEntityService(entityId, {
-                domain: "climate",
-                service: "set_temperature",
-                serviceData: { temperature: targetTemp + 1 },
-                target: { entity_id: entityId },
-              })
-            }
-          >
-            Warmer (+1°C)
-          </button>
-        </div>
-        <div className={styles.controlRow}>
-          {modes.map((mode) => (
-            <button
-              key={mode}
-              type="button"
-              aria-pressed={haState?.state === mode}
-              aria-busy={isPending}
-              className={`${styles.controlButton} ${
-                haState?.state === mode ? styles.controlButtonActive : ""
-              }`}
-              onClick={() =>
-                void callEntityService(entityId, {
-                  domain: "climate",
-                  service: "set_hvac_mode",
-                  serviceData: { hvac_mode: mode },
-                  target: { entity_id: entityId },
-                })
-              }
-            >
-              {mode}
-            </button>
-          ))}
-        </div>
+        <LightControlPanel entityId={entityId} />
+      </div>
+    );
+  }
+
+  if (kind === "climate") {
+    return (
+      <div className={styles.body}>
+        <ClimateControlPanel entityId={entityId} />
       </div>
     );
   }
 
   if (kind === "cover") {
-    const position =
-      typeof haState?.attributes.current_position === "number"
-        ? `${haState.attributes.current_position}%`
-        : haState?.state ?? "unknown";
     return (
       <div className={styles.body}>
-        <div className={styles.statRow}>
-          <span className={styles.statLabel}>Position</span>
-          <span className={styles.statValue}>{position}</span>
-        </div>
-        <div className={styles.controlRow}>
-          <button
-            type="button"
-            className={styles.controlButton}
-            aria-busy={isPending}
-            onClick={() =>
-              void callEntityService(entityId, {
-                domain: "cover",
-                service: "open_cover",
-                target: { entity_id: entityId },
-              })
-            }
-          >
-            Open Blinds
-          </button>
-          <button
-            type="button"
-            className={styles.controlButton}
-            aria-busy={isPending}
-            onClick={() =>
-              void callEntityService(entityId, {
-                domain: "cover",
-                service: "close_cover",
-                target: { entity_id: entityId },
-              })
-            }
-          >
-            Close Blinds
-          </button>
-        </div>
+        <CoverControlPanel entityId={entityId} />
       </div>
     );
   }
@@ -206,14 +106,14 @@ function EntityModalBody({
         <span className={styles.statLabel}>State</span>
         <span className={styles.statValue}>{haState?.state ?? "unknown"}</span>
       </div>
-      {(kind === "light" || kind === "switch") && (
+      {kind === "switch" && (
         <div className={styles.controlRow}>
           <button
             type="button"
             aria-pressed={isOn}
             aria-busy={isPending}
             className={`${styles.controlButton} ${isOn ? styles.controlButtonActive : ""}`}
-            onClick={() => void (kind === "switch" ? toggleSwitch(entityId) : toggleLight(entityId))}
+            onClick={() => void toggleSwitch(entityId)}
           >
             {isOn ? "Turn Off" : "Turn On"}
           </button>

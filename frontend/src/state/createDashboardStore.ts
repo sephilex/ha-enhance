@@ -98,7 +98,8 @@ export interface DashboardStoreState {
   toggleDiagnostics: () => void;
   toggleLight: (entityId: string) => Promise<void>;
   toggleSwitch: (entityId: string) => Promise<void>;
-  callEntityService: (entityId: string, params: CallServiceParams) => Promise<void>;
+  callEntityService: (entityId: string, params: CallServiceParams) => Promise<boolean>;
+  turnOffLights: (entityIds: string[]) => Promise<void>;
   dismissToast: (id: string) => void;
   setLocale: (locale: Locale) => void;
 }
@@ -535,10 +536,11 @@ export function createDashboardStore(
             pendingTokens: buildPendingTokens(pendingOperations),
           });
         }
+        return true;
       } catch (err) {
         const currentOp = pendingOperations.get(entityId);
         if (!currentOp || currentOp.token !== token) {
-          return;
+          return false;
         }
         clearPendingTimer(currentOp);
         pendingOperations.delete(entityId);
@@ -552,6 +554,149 @@ export function createDashboardStore(
           pendingTokens: buildPendingTokens(pendingOperations),
           toasts: appendToasts(state.toasts, [createToast(entityId, message, "error")]),
         }));
+        return false;
+      }
+    },
+
+    async turnOffLights(entityIds: string[]) {
+      const uniqueIds: string[] = [];
+      const seen = new Set<string>();
+      for (const id of entityIds) {
+        if (id && !seen.has(id)) {
+          seen.add(id);
+          uniqueIds.push(id);
+        }
+      }
+      if (uniqueIds.length === 0) {
+        return;
+      }
+
+      const stateNow = get();
+      const timeoutMs = resolveDomainTimeoutMs("light", options.optimisticTimeouts);
+      const dispatchedOps: Array<{ entityId: string; token: string; label: string }> = [];
+
+      for (const entityId of uniqueIds) {
+        const binding = stateNow.config?.entities.find((item) => item.entityId === entityId);
+        const label = binding?.label ?? entityId;
+        const currentEffective = stateNow.entities[entityId];
+        const prevConfirmed = stateNow.confirmedEntities[entityId];
+        const patch = computeOptimisticPatch(currentEffective, entityId, {
+          domain: "light",
+          service: "turn_off",
+          target: { entity_id: entityId },
+        });
+
+        const previousOp = pendingOperations.get(entityId);
+        clearPendingTimer(previousOp);
+
+        opSeq += 1;
+        const token = `op-${opSeq}`;
+
+        const entry: OptimisticEntry | null = patch
+          ? {
+              entityId,
+              token,
+              domain: "light",
+              label,
+              timeoutMs,
+              optimisticEntity: patch.optimisticEntity,
+              expectedState: patch.expectedState,
+              expectedAttributes: patch.expectedAttributes,
+              previousConfirmedState: prevConfirmed?.state,
+              previousConfirmedUpdatedAt: prevConfirmed?.last_updated,
+              previousConfirmedAttributes: prevConfirmed
+                ? { ...prevConfirmed.attributes }
+                : undefined,
+              sawIntermediateMismatch: false,
+            }
+          : null;
+
+        const timerId = setTimeout(() => {
+          const currentOp = pendingOperations.get(entityId);
+          if (!currentOp || currentOp.token !== token) {
+            return;
+          }
+          pendingOperations.delete(entityId);
+          const confirmedNow = get().confirmedEntities;
+          const message = serviceTimeout({ label, timeoutMs }, get().locale);
+          set((state) => ({
+            entities: projectEntities(confirmedNow, extractOverrides(pendingOperations)),
+            pendingEntityIds: buildPendingFlags(pendingOperations),
+            pendingTokens: buildPendingTokens(pendingOperations),
+            toasts: appendToasts(state.toasts, [createToast(entityId, message, "warning")]),
+          }));
+        }, timeoutMs);
+
+        pendingOperations.set(entityId, {
+          token,
+          entityId,
+          label,
+          timeoutMs,
+          timerId,
+          entry,
+        });
+        dispatchedOps.push({ entityId, token, label });
+      }
+
+      set({
+        error: null,
+        entities: projectEntities(stateNow.confirmedEntities, extractOverrides(pendingOperations)),
+        pendingEntityIds: buildPendingFlags(pendingOperations),
+        pendingTokens: buildPendingTokens(pendingOperations),
+      });
+
+      try {
+        await haClient.callService({
+          domain: "light",
+          service: "turn_off",
+          target: { entity_id: uniqueIds },
+        });
+
+        let clearedEntryless = false;
+        for (const op of dispatchedOps) {
+          const currentOp = pendingOperations.get(op.entityId);
+          if (currentOp && currentOp.token === op.token && currentOp.entry === null) {
+            clearPendingTimer(currentOp);
+            pendingOperations.delete(op.entityId);
+            clearedEntryless = true;
+          }
+        }
+        if (clearedEntryless) {
+          const confirmedNow = get().confirmedEntities;
+          set({
+            entities: projectEntities(confirmedNow, extractOverrides(pendingOperations)),
+            pendingEntityIds: buildPendingFlags(pendingOperations),
+            pendingTokens: buildPendingTokens(pendingOperations),
+          });
+        }
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : "Service call failed";
+        const currentLocale = get().locale;
+        const rollbackToasts: ToastNotification[] = [];
+        let rolledBackAny = false;
+
+        for (const op of dispatchedOps) {
+          const currentOp = pendingOperations.get(op.entityId);
+          if (!currentOp || currentOp.token !== op.token) {
+            continue;
+          }
+          clearPendingTimer(currentOp);
+          pendingOperations.delete(op.entityId);
+          rolledBackAny = true;
+          rollbackToasts.push(
+            createToast(op.entityId, serviceFailed({ label: op.label, reason }, currentLocale), "error"),
+          );
+        }
+
+        if (rolledBackAny) {
+          const confirmedNow = get().confirmedEntities;
+          set((state) => ({
+            entities: projectEntities(confirmedNow, extractOverrides(pendingOperations)),
+            pendingEntityIds: buildPendingFlags(pendingOperations),
+            pendingTokens: buildPendingTokens(pendingOperations),
+            toasts: appendToasts(state.toasts, rollbackToasts),
+          }));
+        }
       }
     },
   }));
