@@ -8,6 +8,8 @@ export const DEFAULT_DOMAIN_TIMEOUTS_MS: Record<string, number> = {
   default: 5000,
 };
 
+const DEFAULT_ON_BRIGHTNESS = 204;
+
 export type OptimisticTimeoutPolicy = Partial<Record<string, number>>;
 
 export interface OptimisticPatch {
@@ -89,10 +91,13 @@ export function computeOptimisticPatch(
 
   if (domain === "light" || domain === "switch") {
     if (service === "toggle") {
-      const nextState = currentEffective?.state === "on" ? "off" : "on";
+      if (currentEffective?.state !== "on" && currentEffective?.state !== "off") {
+        return null;
+      }
+      const nextState = currentEffective.state === "on" ? "off" : "on";
       const nextAttributes = { ...base.attributes };
       if (domain === "light" && nextState === "on" && nextAttributes.brightness === 0) {
-        nextAttributes.brightness = 204;
+        nextAttributes.brightness = DEFAULT_ON_BRIGHTNESS;
       }
       return {
         optimisticEntity: {

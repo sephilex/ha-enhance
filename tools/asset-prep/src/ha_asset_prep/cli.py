@@ -47,7 +47,7 @@ def run_prepare(options: PrepareOptions) -> int:
         )
         validate_manifest_against_schema(staged.manifest, schema)
 
-        for skipped in staged.report["skippedOverlays"]:  # type: ignore[index]
+        for skipped in staged.report["skippedOverlays"]:
             print(
                 f"Warning: skipped fully transparent overlay '{skipped['id']}' ({skipped['source']})",
                 file=sys.stderr,

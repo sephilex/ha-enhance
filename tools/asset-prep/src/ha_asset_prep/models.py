@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Literal, TypedDict
 
 BLEND_MODES: tuple[str, ...] = ("screen", "lighten", "plus-lighter", "normal")
 RASTER_OVERLAY_EXTENSIONS: tuple[str, ...] = (".png", ".webp")
@@ -81,10 +81,55 @@ class PrepareOptions:
     report_path: Path | None = None
 
 
+class BaseImageReport(TypedDict):
+    source: str
+    output: str
+    inputBytes: int
+    outputBytes: int
+
+
+class ProcessedOverlayReport(TypedDict):
+    id: str
+    entityId: str
+    source: str
+    output: str
+    cropX: int
+    cropY: int
+    width: int
+    height: int
+    inputBytes: int
+    outputBytes: int
+    bytesSaved: int
+
+
+class SkippedOverlayReport(TypedDict):
+    id: str
+    entityId: str
+    source: str
+    reason: str
+
+
+class ReportTotals(TypedDict):
+    inputOverlayBytes: int
+    outputOverlayBytes: int
+    bytesSaved: int
+
+
+class AssetPrepReport(TypedDict):
+    floorId: str
+    mode: Literal["lights-json", "folder"]
+    sourceWidth: int
+    sourceHeight: int
+    baseImage: BaseImageReport
+    processedOverlays: list[ProcessedOverlayReport]
+    skippedOverlays: list[SkippedOverlayReport]
+    totals: ReportTotals
+
+
 @dataclass(frozen=True, slots=True)
 class StagedFloorResult:
     """In-stage result containing manifest, report, and staged output filenames."""
 
     manifest: dict[str, object]
-    report: dict[str, object]
+    report: AssetPrepReport
     staged_files: list[Path]

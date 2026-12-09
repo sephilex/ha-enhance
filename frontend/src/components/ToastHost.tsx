@@ -25,6 +25,7 @@ interface ToastItemProps {
   toast: ToastNotification;
   closeLabel: string;
   autoDismissMs: number;
+  useStatusRole: boolean;
   registerCloseButton: (id: string, el: HTMLButtonElement | null) => void;
   registerToastElement: (id: string, el: HTMLDivElement | null) => void;
   onDismiss: (id: string, triggeredByUser: boolean) => void;
@@ -45,6 +46,7 @@ function ToastItem({
   toast,
   closeLabel,
   autoDismissMs,
+  useStatusRole,
   registerCloseButton,
   registerToastElement,
   onDismiss,
@@ -124,7 +126,7 @@ function ToastItem({
   return (
     <div
       ref={(el) => registerToastElement(toast.id, el)}
-      role="alert"
+      role={useStatusRole ? "status" : "alert"}
       className={`${styles.toast} ${getSeverityClass(toast.severity)}`}
       onFocus={handleFocus}
       onBlur={handleBlur}
@@ -306,6 +308,10 @@ export function ToastHost({ autoDismissMs = DEFAULT_AUTO_DISMISS_MS }: ToastHost
     dismissToast(id);
   };
 
+  const supportsAriaNotify =
+    typeof document !== "undefined" &&
+    typeof (document as DocumentWithAriaNotify).ariaNotify === "function";
+
   return (
     <div
       ref={regionRef}
@@ -325,6 +331,7 @@ export function ToastHost({ autoDismissMs = DEFAULT_AUTO_DISMISS_MS }: ToastHost
             toast={toast}
             closeLabel={messages.closeLabel}
             autoDismissMs={autoDismissMs}
+            useStatusRole={supportsAriaNotify}
             registerCloseButton={registerCloseButton}
             registerToastElement={registerToastElement}
             onDismiss={handleDismiss}

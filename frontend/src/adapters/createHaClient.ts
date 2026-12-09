@@ -1,6 +1,10 @@
 import type { ConfigLoader, HaClientAdapter } from "../contracts";
 import { DemoConfigLoader, createDemoHaClient } from "../demo/demoConfigLoader";
-import { LiveHaClient, type LiveHaTransport } from "./liveHaClient";
+import {
+  LiveHaClient,
+  type LiveHaConnection,
+  type LiveHaTransport,
+} from "./liveHaClient";
 
 export const PLACEHOLDER_HA_TOKEN = "replace-with-long-lived-access-token";
 
@@ -10,7 +14,6 @@ export interface HaClientEnv {
   VITE_HA_URL?: string;
   VITE_HA_TOKEN?: string;
   VITE_HA_DEV_PROXY?: string;
-  VITE_EXTERNAL_CONFIG_URL?: string;
 }
 
 export type ResolvedHaClientConfig =
@@ -18,8 +21,8 @@ export type ResolvedHaClientConfig =
   | { mode: "live"; hassUrl: string; token: string; viaDevProxy: boolean };
 
 export interface CreateAppHaClientOptions<
-  TAuth = never,
-  TConn extends import("./liveHaClient").LiveHaConnection = import("./liveHaClient").LiveHaConnection,
+  TAuth = unknown,
+  TConn extends LiveHaConnection = LiveHaConnection,
 > {
   env: HaClientEnv;
   configLoader?: DemoConfigLoader | ConfigLoader;
@@ -107,8 +110,8 @@ export function resolveHaClientConfig(
  * Instantiate the appropriate HaClientAdapter (Demo FakeHaClient or LiveHaClient).
  */
 export function createAppHaClient<
-  TAuth = never,
-  TConn extends import("./liveHaClient").LiveHaConnection = import("./liveHaClient").LiveHaConnection,
+  TAuth = unknown,
+  TConn extends LiveHaConnection = LiveHaConnection,
 >(options: CreateAppHaClientOptions<TAuth, TConn>): HaClientAdapter {
   const resolved = resolveHaClientConfig(options.env, options.runtimeOrigin);
 

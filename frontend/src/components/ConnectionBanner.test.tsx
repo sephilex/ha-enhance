@@ -15,14 +15,14 @@ describe("ConnectionBanner", () => {
     expect(
       await screen.findByRole("heading", { level: 1, name: "HA Enhance Demo" }),
     ).toBeInTheDocument();
-    expect(screen.queryByRole("status", { name: "Connection status" })).not.toBeInTheDocument();
+    const banner = screen.getByRole("status", { name: "Connection status" });
+    expect(banner).toBeEmptyDOMElement();
 
     // Simulate network drop -> reconnecting state
     act(() => {
       haClient.emitConnectionStatus("reconnecting");
     });
 
-    const banner = await screen.findByRole("status", { name: "Connection status" });
     expect(banner).toHaveAttribute("aria-live", "polite");
     expect(banner).toHaveAttribute("data-connection-status", "reconnecting");
     expect(banner).toHaveTextContent("Connection lost — reconnecting to Home Assistant…");
@@ -49,16 +49,14 @@ describe("ConnectionBanner", () => {
     act(() => {
       haClient.emitConnectionStatus("error");
     });
-    expect(screen.getByRole("status", { name: "Connection status" })).toHaveTextContent(
-      "Home Assistant connection error — retrying automatically…",
+    expect(banner).toHaveTextContent(
+      "Home Assistant connection error — check network or authentication.",
     );
 
     act(() => {
       haClient.emitConnectionStatus("connecting");
     });
-    expect(screen.getByRole("status", { name: "Connection status" })).toHaveTextContent(
-      "Connecting to Home Assistant…",
-    );
+    expect(banner).toHaveTextContent("Connecting to Home Assistant…");
 
     // Mutate remote state while offline (Living Ceiling turns off remotely)
     act(() => {
@@ -72,16 +70,14 @@ describe("ConnectionBanner", () => {
 
     const livingCeilingPin = within(main).getByRole("button", { name: /Living Ceiling/i });
     expect(livingCeilingPin).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByRole("status", { name: "Connection status" })).toHaveTextContent(
-      "Connection lost — reconnecting to Home Assistant…",
-    );
+    expect(banner).toHaveTextContent("Disconnected from Home Assistant.");
 
     // Reconnect reconciles offline state and clears the banner automatically without reload
     act(() => {
       haClient.simulateReconnect();
     });
 
-    expect(screen.queryByRole("status", { name: "Connection status" })).not.toBeInTheDocument();
+    expect(banner).toBeEmptyDOMElement();
     expect(within(main).getByRole("button", { name: /Living Ceiling/i })).toHaveAttribute(
       "aria-pressed",
       "false",

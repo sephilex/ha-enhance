@@ -18,6 +18,7 @@ from ha_asset_prep.validator import EMBEDDED_FLOOR_MANIFEST_V1_SCHEMA
 from conftest import create_rgba_rect_image, create_svg_file, write_json
 
 HASHED_WEBP_RE = re.compile(r"^(?:.+/)?[a-z0-9-]+\.[a-f0-9]{10}\.webp$")
+HASHED_SVG_RE = re.compile(r"^(?:.+/)?[a-z0-9-]+\.[a-f0-9]{10}\.svg$")
 
 
 def _validate_manifest(manifest: dict, schema_path: Path) -> None:
@@ -82,14 +83,14 @@ class TestModeALightsJson:
                         "file": "living_ceiling.png",
                         "anchor": {"x": 0.31, "y": 0.42},
                         "enabledInEditor": True,
-                        "lights": ["light.from_lights_array"],
+                        "lights": ["light.demo_from_lights_array"],
                     },
                     {
                         "id": "kitchen-island",
                         "name": "Kitchen Island",
                         "file": "kitchen_island.png",
                         "anchor": {"x": 0.7, "y": 0.38},
-                        "lights": ["", "light.kitchen_main", "light.kitchen_aux"],
+                        "lights": ["", "light.demo_kitchen_main", "light.demo_kitchen_aux"],
                     },
                     {
                         "id": "empty-sconce",
@@ -115,7 +116,7 @@ class TestModeALightsJson:
         write_json(
             entity_map_path,
             {
-                "grp-living": "light.custom_living_override",
+                "grp-living": "light.demo_custom_living_override",
             },
         )
 
@@ -165,7 +166,7 @@ class TestModeALightsJson:
         assert "empty-sconce" not in overlays
 
         living = overlays["living-ceiling"]
-        assert living["entityId"] == "light.custom_living_override"
+        assert living["entityId"] == "light.demo_custom_living_override"
         assert living["cropX"] == 200
         assert living["cropY"] == 150
         assert living["width"] == 320
@@ -182,7 +183,7 @@ class TestModeALightsJson:
 
         # Noise rect (alpha=3 <= threshold=5) excluded from bbox!
         kitchen = overlays["kitchen-island"]
-        assert kitchen["entityId"] == "light.kitchen_main"
+        assert kitchen["entityId"] == "light.demo_kitchen_main"
         assert (kitchen["cropX"], kitchen["cropY"], kitchen["width"], kitchen["height"]) == (
             900,
             200,
@@ -202,7 +203,7 @@ class TestModeALightsJson:
         anchors = {a["id"]: a for a in manifest["anchors"]}
         assert anchors["living-ceiling"] == {
             "id": "living-ceiling",
-            "entityId": "light.custom_living_override",
+            "entityId": "light.demo_custom_living_override",
             "label": "Living Ceiling",
             "x": 0.31,
             "y": 0.42,
@@ -277,8 +278,8 @@ class TestModeALightsJson:
 
         manifest = json.loads((output_dir / "floor-manifest.json").read_text(encoding="utf-8"))
         _validate_manifest(manifest, repo_schema_path)
-        assert manifest["baseImage"] == "base.svg"
-        assert (output_dir / "base.svg").is_file()
+        assert HASHED_SVG_RE.match(manifest["baseImage"])
+        assert (output_dir / manifest["baseImage"]).is_file()
 
         by_id = {ov["id"]: ov["entityId"] for ov in manifest["overlays"]}
         assert by_id["by-name-group"] == "light.mapped_by_name"
@@ -717,4 +718,83 @@ class TestAdditionalEdgeCases:
         )
         assert code != 0
         assert not output_dir.exists()
+
+    def test_mode_b_rejects_colliding_normalized_entity_ids(
+        self, tmp_path: Path, repo_schema_path: Path
+    ) -> None:
+        input_dir = tmp_path / "folder-collision"
+        output_dir = tmp_path / "out-collision"
+        create_rgba_rect_image(input_dir / "base.png", (640, 480), fill=(15, 20, 30, 255))
+        create_rgba_rect_image(
+            input_dir / "Lamp-1.png",
+            (640, 480),
+            rects=[((20, 20, 80, 80), (255, 200, 100, 255))],
+        )
+        create_rgba_rect_image(
+            input_dir / "lamp_1.png",
+            (640, 480),
+            rects=[((100, 100, 160, 160), (255, 200, 100, 255))],
+        )
+
+        code = cli.main(
+            [
+                "prepare",
+                "--input",
+                str(input_dir),
+                "--output",
+                str(output_dir),
+                "--schema",
+                str(repo_schema_path),
+            ]
+        )
+        assert code != 0
+        assert not output_dir.exists()
+
+    def test_committed_demo_manifests_stay_aligned_with_generator(
+        self, tmp_path: Path, repo_schema_path: Path
+    ) -> None:
+        repo_root = Path(__file__).resolve().parents[3]
+        committed_demo_dir = repo_root / "frontend" / "public" / "demo"
+        committed_manifests_dir = repo_root / "frontend" / "src" / "demo" / "manifests"
+        if not committed_demo_dir.is_dir() or not committed_manifests_dir.is_dir():
+            pytest.skip("Repository frontend demo directories not present")
+
+        fresh_demo_dir = tmp_path / "public-demo"
+        fresh_manifests_dir = tmp_path / "manifests"
+        fresh_demo_dir.mkdir(parents=True, exist_ok=True)
+        for svg_name in ("ground-floor.svg", "upper-floor.svg"):
+            shutil.copyfile(committed_demo_dir / svg_name, fresh_demo_dir / svg_name)
+
+        exit_code = cli.main(
+            [
+                "generate-demo",
+                "--public-demo-dir",
+                str(fresh_demo_dir),
+                "--manifests-dir",
+                str(fresh_manifests_dir),
+                "--schema",
+                str(repo_schema_path),
+            ]
+        )
+        assert exit_code == 0
+
+        for manifest_name in ("ground.manifest.json", "upper.manifest.json"):
+            committed = json.loads((committed_manifests_dir / manifest_name).read_text(encoding="utf-8"))
+            fresh = json.loads((fresh_manifests_dir / manifest_name).read_text(encoding="utf-8"))
+            _validate_manifest(committed, repo_schema_path)
+
+            assert committed["schemaVersion"] == fresh["schemaVersion"]
+            assert committed["floorId"] == fresh["floorId"]
+            assert committed["baseImage"] == fresh["baseImage"]
+            assert committed["sourceWidth"] == fresh["sourceWidth"]
+            assert committed["sourceHeight"] == fresh["sourceHeight"]
+            assert committed.get("anchors") == fresh.get("anchors")
+            assert len(committed["overlays"]) == len(fresh["overlays"])
+
+            for c_ov, f_ov in zip(committed["overlays"], fresh["overlays"], strict=True):
+                assert {k: v for k, v in c_ov.items() if k != "image"} == {
+                    k: v for k, v in f_ov.items() if k != "image"
+                }
+                assert re.match(r"^demo/overlay-[a-z0-9-]+\.[a-f0-9]{10}\.webp$", c_ov["image"])
+                assert (committed_demo_dir / c_ov["image"].removeprefix("demo/")).is_file()
 

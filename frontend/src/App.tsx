@@ -1,11 +1,11 @@
-import { useEffect, useMemo, type ComponentType } from "react";
+import { useEffect, useMemo, useRef, type ComponentType } from "react";
 import { ConnectionBanner } from "./components/ConnectionBanner";
 import { MainCanvasSlot, type ViewportSlotProps } from "./components/MainCanvasSlot";
 import { ModalHost } from "./components/ModalHost";
 import { Sidebar } from "./components/Sidebar";
 import { ToastHost } from "./components/ToastHost";
 import type { ConfigLoader, HaClientAdapter } from "./contracts";
-import type { Locale } from "./i18n/messages";
+import { DEFAULT_LOCALE, type Locale } from "./i18n/messages";
 import { DashboardProvider, useDashboardStore } from "./state/DashboardContext";
 import { createDashboardStore } from "./state/createDashboardStore";
 import type { OptimisticTimeoutPolicy } from "./state/optimisticEngine";
@@ -63,14 +63,23 @@ export default function App({
   optimisticTimeouts,
   locale,
 }: AppProps) {
+  const initialTimeoutsRef = useRef(optimisticTimeouts);
+  const initialLocaleRef = useRef(locale);
+  initialTimeoutsRef.current = optimisticTimeouts;
+  initialLocaleRef.current = locale;
+
   const store = useMemo(
     () =>
       createDashboardStore(haClient, configLoader, {
-        optimisticTimeouts,
-        locale,
+        optimisticTimeouts: initialTimeoutsRef.current,
+        locale: initialLocaleRef.current,
       }),
-    [haClient, configLoader, optimisticTimeouts, locale],
+    [haClient, configLoader],
   );
+
+  useEffect(() => {
+    store.getState().setLocale(locale ?? DEFAULT_LOCALE);
+  }, [store, locale]);
 
   useEffect(() => {
     let cancelled = false;

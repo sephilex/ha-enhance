@@ -38,12 +38,22 @@ export interface DashboardStoreOptions {
   locale?: Locale;
 }
 
+const MAX_TOASTS = 5;
+
 export interface ToastNotification {
   id: string;
   message: string;
   severity: "error" | "warning" | "info";
   entityId: string;
-  createdAt: number;
+}
+
+function appendToasts(
+  existing: ToastNotification[],
+  incoming: ToastNotification[],
+): ToastNotification[] {
+  const incomingEntities = new Set(incoming.map((toast) => toast.entityId));
+  const filtered = existing.filter((toast) => !incomingEntities.has(toast.entityId));
+  return [...filtered, ...incoming].slice(-MAX_TOASTS);
 }
 
 interface InternalPendingOp {
@@ -78,6 +88,7 @@ export interface DashboardStoreState {
   toggleSwitch: (entityId: string) => Promise<void>;
   callEntityService: (entityId: string, params: CallServiceParams) => Promise<void>;
   dismissToast: (id: string) => void;
+  setLocale: (locale: Locale) => void;
 }
 
 export type DashboardStore = StoreApi<DashboardStoreState>;
@@ -177,7 +188,6 @@ export function createDashboardStore(
       message,
       severity,
       entityId,
-      createdAt: Date.now(),
     };
   };
 
@@ -273,7 +283,7 @@ export function createDashboardStore(
             entities: confirmedNow,
             pendingEntityIds: {},
             pendingTokens: {},
-            toasts: [...state.toasts, ...rollbackToasts],
+            toasts: appendToasts(state.toasts, rollbackToasts),
           }));
           return;
         }
@@ -361,6 +371,12 @@ export function createDashboardStore(
       }));
     },
 
+    setLocale(nextLocale: Locale) {
+      if (get().locale !== nextLocale) {
+        set({ locale: nextLocale });
+      }
+    },
+
     async callEntityService(entityId: string, params: CallServiceParams) {
       const stateNow = get();
       const binding = stateNow.config?.entities.find((item) => item.entityId === entityId);
@@ -406,7 +422,7 @@ export function createDashboardStore(
           entities: projectEntities(confirmedNow, extractOverrides(pendingOperations)),
           pendingEntityIds: buildPendingFlags(pendingOperations),
           pendingTokens: buildPendingTokens(pendingOperations),
-          toasts: [...state.toasts, createToast(entityId, message, "warning")],
+          toasts: appendToasts(state.toasts, [createToast(entityId, message, "warning")]),
         }));
       }, timeoutMs);
 
@@ -455,7 +471,7 @@ export function createDashboardStore(
           entities: projectEntities(confirmedNow, extractOverrides(pendingOperations)),
           pendingEntityIds: buildPendingFlags(pendingOperations),
           pendingTokens: buildPendingTokens(pendingOperations),
-          toasts: [...state.toasts, createToast(entityId, message, "error")],
+          toasts: appendToasts(state.toasts, [createToast(entityId, message, "error")]),
         }));
       }
     },

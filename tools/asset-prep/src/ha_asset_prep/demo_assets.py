@@ -262,6 +262,7 @@ def generate_demo_assets(
                 quality=90,
                 lossless=False,
                 alpha_threshold=0,
+                hash_svg_base=False,
             )
             validate_manifest_against_schema(staged_result.manifest, schema)
 

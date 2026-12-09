@@ -9,7 +9,6 @@ import { DemoConfigLoader } from "../demo/demoConfigLoader";
 import type { DashboardConfig } from "../schema/dashboardConfig";
 import { createDashboardStore } from "./createDashboardStore";
 import {
-  DEFAULT_DOMAIN_TIMEOUTS_MS,
   computeOptimisticPatch,
   doesStateConfirmOverride,
   isStaleEntityUpdate,
@@ -239,7 +238,7 @@ describe("Optimistic Override Engine (#7)", () => {
     expect(coolerBtn).toHaveAttribute("aria-busy", "false");
   });
 
-  it("enforces per-domain timeouts (light 3000ms vs cover 15000ms) and honors custom optimisticTimeouts", async () => {
+  it("enforces per-domain timeouts (light 3000ms vs cover 15000ms)", async () => {
     vi.useFakeTimers();
     const { configLoader, haClient } = createTestDashboard({ autoApply: false });
     haClient.setDeferredServiceCalls(true);
@@ -324,8 +323,103 @@ describe("Optimistic Override Engine (#7)", () => {
     expect(within(dialog).getByText("0%")).toBeInTheDocument();
   });
 
-  it("renders localized zh-CN rollback/timeout/disconnect toasts, supports Close dismissal with focus restoration, pauses auto-dismiss on focus, and integrates ariaNotify & popover", async () => {
+  it("renders localized zh-CN rollback/timeout/disconnect toasts and restores focus on Close dismissal", async () => {
     vi.useFakeTimers();
+    const { configLoader, haClient } = createTestDashboard({ autoApply: false });
+    haClient.setDeferredServiceCalls(true);
+
+    render(<App haClient={haClient} configLoader={configLoader} locale="zh-CN" />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    const region = screen.getByRole("region", { name: "通知" });
+    const main = screen.getByRole("main");
+    const livingPin = within(main).getByRole("button", { name: /Living Ceiling/i });
+    const kitchenPin = within(main).getByRole("button", { name: /Kitchen Island/i });
+
+    fireEvent.click(livingPin);
+    act(() => {
+      kitchenPin.focus();
+    });
+    fireEvent.click(kitchenPin);
+
+    await act(async () => {
+      haClient.getPendingServiceCalls()[0]?.reject(new Error("网关不可达"));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+
+    const alerts = within(region).getAllByRole("alert");
+    expect(alerts).toHaveLength(2);
+    expect(alerts[0]).toHaveTextContent(
+      "「Living Ceiling」控制失败（网关不可达），已恢复上次确认状态。",
+    );
+    expect(alerts[1]).toHaveTextContent(
+      "「Kitchen Island」在 3 秒内未收到状态确认，已回滚。",
+    );
+
+    // Dismissing focused first toast moves focus to second toast's Close button
+    const firstClose = within(alerts[0]).getByRole("button", { name: "关闭" });
+    const secondClose = within(alerts[1]).getByRole("button", { name: "关闭" });
+    act(() => {
+      firstClose.focus();
+    });
+    expect(firstClose).toHaveFocus();
+
+    fireEvent.click(firstClose);
+    expect(secondClose).toHaveFocus();
+
+    // Dismissing remaining focused toast restores focus to prior focused outside element (kitchenPin)
+    fireEvent.click(secondClose);
+    expect(within(region).queryAllByRole("alert")).toHaveLength(0);
+    expect(kitchenPin).toHaveFocus();
+  });
+
+  it("pauses toast auto-dismiss while focused and dismisses after blur", async () => {
+    vi.useFakeTimers();
+    const { configLoader, haClient } = createTestDashboard({ autoApply: false });
+    haClient.setDeferredServiceCalls(true);
+
+    render(<App haClient={haClient} configLoader={configLoader} locale="zh-CN" />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    const region = screen.getByRole("region", { name: "通知" });
+    const main = screen.getByRole("main");
+    const livingPin = within(main).getByRole("button", { name: /Living Ceiling/i });
+
+    fireEvent.click(livingPin);
+    act(() => {
+      haClient.simulateDisconnect();
+    });
+
+    const disconnectAlert = within(region).getByRole("alert");
+    expect(disconnectAlert).toHaveTextContent(
+      "连接已断开，「Living Ceiling」已恢复上次确认状态。",
+    );
+
+    const disconnectClose = within(disconnectAlert).getByRole("button", { name: "关闭" });
+    act(() => {
+      disconnectClose.focus();
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10000);
+    });
+    expect(within(region).getByRole("alert")).toBeInTheDocument();
+
+    act(() => {
+      livingPin.focus();
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(8500);
+    });
+    expect(within(region).queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("integrates popover='manual' and ariaNotify without double-announcing via role='alert'", async () => {
     const ariaNotifySpy = vi.fn();
     Object.defineProperty(document, "ariaNotify", {
       configurable: true,
@@ -352,89 +446,31 @@ describe("Optimistic Override Engine (#7)", () => {
     });
 
     try {
+      const user = userEvent.setup();
       const { configLoader, haClient } = createTestDashboard({ autoApply: false });
       haClient.setDeferredServiceCalls(true);
 
-      render(<App haClient={haClient} configLoader={configLoader} locale="zh-CN" />);
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(0);
-      });
+      render(<App haClient={haClient} configLoader={configLoader} />);
+      await screen.findByText("Connected");
 
-      const region = screen.getByRole("region", { name: "通知" });
+      const region = screen.getByRole("region", { name: "Notifications" });
       expect(region.querySelector('[popover="manual"]')).not.toBeNull();
 
       const main = screen.getByRole("main");
-      const livingPin = within(main).getByRole("button", { name: /Living Ceiling/i });
-      const kitchenPin = within(main).getByRole("button", { name: /Kitchen Island/i });
-
-      fireEvent.click(livingPin);
-      act(() => {
-        kitchenPin.focus();
-      });
-      fireEvent.click(kitchenPin);
-
-      // Fail first light, timeout second light
+      await user.click(within(main).getByRole("button", { name: /Living Ceiling/i }));
       await act(async () => {
-        haClient.getPendingServiceCalls()[0]?.reject(new Error("网关不可达"));
-      });
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(3000);
+        haClient.getPendingServiceCalls()[0]?.reject(new Error("Bridge down"));
       });
 
-      const alerts = within(region).getAllByRole("alert");
-      expect(alerts).toHaveLength(2);
-      expect(alerts[0]).toHaveTextContent(
-        "「Living Ceiling」控制失败（网关不可达），已恢复上次确认状态。",
-      );
-      expect(alerts[1]).toHaveTextContent(
-        "「Kitchen Island」在 3 秒内未收到状态确认，已回滚。",
-      );
-      expect(ariaNotifySpy).toHaveBeenCalledTimes(2);
-      expect(showPopoverSpy).toHaveBeenCalled();
-
-      // Dismissing focused first toast moves focus to second toast's Close button
-      const firstClose = within(alerts[0]).getByRole("button", { name: "关闭" });
-      const secondClose = within(alerts[1]).getByRole("button", { name: "关闭" });
-      act(() => {
-        firstClose.focus();
-      });
-      expect(firstClose).toHaveFocus();
-
-      fireEvent.click(firstClose);
-      expect(secondClose).toHaveFocus();
-
-      // Dismissing remaining focused toast restores focus to prior focused outside element (kitchenPin)
-      fireEvent.click(secondClose);
-      expect(within(region).queryAllByRole("alert")).toHaveLength(0);
-      expect(kitchenPin).toHaveFocus();
-      expect(hidePopoverSpy).toHaveBeenCalled();
-
-      // Trigger zh-CN disconnect toast and verify focus pauses auto-dismiss until blur
-      fireEvent.click(livingPin);
-      act(() => {
-        haClient.simulateDisconnect();
-      });
-      const disconnectAlert = within(region).getByRole("alert");
-      expect(disconnectAlert).toHaveTextContent(
-        "连接已断开，「Living Ceiling」已恢复上次确认状态。",
-      );
-
-      const disconnectClose = within(disconnectAlert).getByRole("button", { name: "关闭" });
-      act(() => {
-        disconnectClose.focus();
-      });
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(10000);
-      });
-      expect(within(region).getByRole("alert")).toBeInTheDocument();
-
-      act(() => {
-        livingPin.focus();
-      });
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(8500);
-      });
+      expect(ariaNotifySpy).toHaveBeenCalledTimes(1);
+      expect(showPopoverSpy).toHaveBeenCalledTimes(1);
+      // Uses role="status" rather than role="alert" when ariaNotify is available to avoid duplicate announcements
       expect(within(region).queryByRole("alert")).not.toBeInTheDocument();
+      const statusToast = within(region).getByRole("status");
+      expect(statusToast).toHaveTextContent(/Bridge down/);
+
+      await user.click(within(statusToast).getByRole("button", { name: "Close" }));
+      expect(hidePopoverSpy).toHaveBeenCalledTimes(1);
     } finally {
       delete (document as Document & { ariaNotify?: unknown }).ariaNotify;
       delete (HTMLElement.prototype as unknown as Record<string, unknown>).popover;
@@ -719,20 +755,21 @@ describe("Optimistic Override Engine (#7)", () => {
     ).not.toBeNull();
   });
 
-  it("supports domain patches (turn_on/turn_off/set_cover_position/set_hvac_mode/unknown), timeout resolution, and stale guards", () => {
-    expect(DEFAULT_DOMAIN_TIMEOUTS_MS).toEqual({
-      light: 3000,
-      switch: 3000,
-      climate: 6000,
-      cover: 15000,
-      default: 5000,
-    });
+  it("supports domain patches (turn_on/turn_off/set_cover_position/set_hvac_mode/unknown), avoids toggling unknown states, and guards stale confirmations", () => {
     expect(resolveDomainTimeoutMs("light")).toBe(3000);
     expect(resolveDomainTimeoutMs("cover")).toBe(15000);
     expect(resolveDomainTimeoutMs("climate")).toBe(6000);
     expect(resolveDomainTimeoutMs("vacuum")).toBe(5000);
     expect(resolveDomainTimeoutMs("light", { light: 0, default: 2500 })).toBe(2500);
     expect(resolveDomainTimeoutMs("light", { light: 1200 })).toBe(1200);
+
+    expect(
+      computeOptimisticPatch(
+        { entity_id: "light.demo_unknown", state: "unavailable", attributes: {} },
+        "light.demo_unknown",
+        { domain: "light", service: "toggle", target: { entity_id: "light.demo_unknown" } },
+      ),
+    ).toBeNull();
 
     const lightState: HaEntityState = {
       entity_id: "light.demo_kitchen_island",
@@ -821,7 +858,7 @@ describe("Optimistic Override Engine (#7)", () => {
     ).toBe(false);
   });
 
-  it("supports switch optimistic toggling inside ModalHost and non-optimistic pending calls without flipping unknown states", async () => {
+  it("supports switch optimistic toggling inside ModalHost", async () => {
     const user = userEvent.setup();
     const { configLoader, haClient } = createTestDashboard({
       withSwitch: true,
@@ -844,8 +881,12 @@ describe("Optimistic Override Engine (#7)", () => {
       "true",
     );
     expect(within(dialog).getByRole("button", { name: "Turn Off" })).not.toBeDisabled();
+  });
 
-    // Also test non-optimistic unknown service tracking at the store boundary
+  it("tracks non-optimistic service calls as pending without inventing entity state", async () => {
+    const { configLoader, haClient } = createTestDashboard({ autoApply: false });
+    haClient.setDeferredServiceCalls(true);
+
     const store = createDashboardStore(haClient, configLoader);
     const dispose = await store.getState().initialize();
     try {
@@ -859,8 +900,9 @@ describe("Optimistic Override Engine (#7)", () => {
       expect(store.getState().pendingTokens["script.demo_night"]).toBeDefined();
       expect(store.getState().entities["script.demo_night"]).toBeUndefined();
 
-      const pendingCalls = haClient.getPendingServiceCalls();
-      const scriptCall = pendingCalls.find((c) => c.params.domain === "script");
+      const scriptCall = haClient
+        .getPendingServiceCalls()
+        .find((c) => c.params.domain === "script");
       await act(async () => {
         scriptCall?.resolve();
         await pendingPromise;

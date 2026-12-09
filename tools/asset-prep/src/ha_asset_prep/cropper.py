@@ -13,7 +13,15 @@ from typing import Any
 from PIL import Image
 
 from .importers import format_asset_ref, sanitize_file_slug
-from .models import FloorPlanInput, OverlaySource, StagedFloorResult
+from .models import (
+    AssetPrepReport,
+    BaseImageReport,
+    FloorPlanInput,
+    OverlaySource,
+    ProcessedOverlayReport,
+    SkippedOverlayReport,
+    StagedFloorResult,
+)
 
 
 def encode_webp_with_hash(
@@ -37,15 +45,21 @@ def _stage_base_image(
     asset_prefix: str,
     quality: int,
     lossless: bool,
-) -> tuple[str, dict[str, Any], Path]:
+    hash_svg: bool = True,
+) -> tuple[str, BaseImageReport, Path]:
     input_bytes = base_path.stat().st_size
     safe_slug = sanitize_file_slug(base_path.stem, fallback="base")
 
     if base_path.suffix.lower() == ".svg":
-        out_name = f"{safe_slug}.svg"
+        svg_bytes = base_path.read_bytes()
+        if hash_svg:
+            hash10 = hashlib.sha256(svg_bytes).hexdigest()[:10]
+            out_name = f"{safe_slug}.{hash10}.svg"
+        else:
+            out_name = f"{safe_slug}.svg"
         staged_path = staging_dir / out_name
-        shutil.copyfile(base_path, staged_path)
-        output_bytes = staged_path.stat().st_size
+        staged_path.write_bytes(svg_bytes)
+        output_bytes = len(svg_bytes)
     else:
         with Image.open(base_path) as img:
             mode = "RGBA" if "A" in img.getbands() else "RGB"
@@ -59,7 +73,7 @@ def _stage_base_image(
         output_bytes = len(webp_bytes)
 
     ref = format_asset_ref(asset_prefix, out_name)
-    report_entry = {
+    report_entry: BaseImageReport = {
         "source": base_path.name,
         "output": ref,
         "inputBytes": input_bytes,
@@ -78,7 +92,7 @@ def _stage_overlay(
     quality: int,
     lossless: bool,
     alpha_threshold: int,
-) -> tuple[dict[str, Any] | None, dict[str, Any], Path | None]:
+) -> tuple[dict[str, Any] | None, ProcessedOverlayReport | SkippedOverlayReport, Path | None]:
     input_bytes = overlay.source_path.stat().st_size
 
     with Image.open(overlay.source_path) as img:
@@ -91,16 +105,13 @@ def _stage_overlay(
         bbox = alpha_for_bbox.getbbox()
 
         if bbox is None:
-            return (
-                None,
-                {
-                    "id": overlay.id,
-                    "entityId": overlay.entity_id,
-                    "source": overlay.source_path.name,
-                    "reason": "fully_transparent",
-                },
-                None,
-            )
+            skipped_entry: SkippedOverlayReport = {
+                "id": overlay.id,
+                "entityId": overlay.entity_id,
+                "source": overlay.source_path.name,
+                "reason": "fully_transparent",
+            }
+            return None, skipped_entry, None
 
         left, upper, right, lower = bbox
         width = right - left
@@ -126,7 +137,7 @@ def _stage_overlay(
         "sourceHeight": source_height,
         "blendMode": overlay.blend_mode,
     }
-    report_entry: dict[str, Any] = {
+    report_entry: ProcessedOverlayReport = {
         "id": overlay.id,
         "entityId": overlay.entity_id,
         "source": overlay.source_path.name,
@@ -150,6 +161,7 @@ def stage_floor_assets(
     quality: int,
     lossless: bool,
     alpha_threshold: int,
+    hash_svg_base: bool = True,
 ) -> StagedFloorResult:
     """Process base and overlay images into staging_dir and build manifest + report."""
     base_ref, base_report, base_staged_path = _stage_base_image(
@@ -158,12 +170,13 @@ def stage_floor_assets(
         asset_prefix=asset_prefix,
         quality=quality,
         lossless=lossless,
+        hash_svg=hash_svg_base,
     )
 
     staged_files: list[Path] = [base_staged_path]
     manifest_overlays: list[dict[str, Any]] = []
-    processed_reports: list[dict[str, Any]] = []
-    skipped_reports: list[dict[str, Any]] = []
+    processed_reports: list[ProcessedOverlayReport] = []
+    skipped_reports: list[SkippedOverlayReport] = []
     total_in = 0
     total_out = 0
 
@@ -179,14 +192,15 @@ def stage_floor_assets(
             alpha_threshold=alpha_threshold,
         )
         if manifest_entry is None or staged_overlay_path is None:
-            skipped_reports.append(report_entry)
+            skipped_reports.append(report_entry)  # type: ignore[arg-type]
             continue
 
+        processed_entry = report_entry  # type: ignore[assignment]
         manifest_overlays.append(manifest_entry)
-        processed_reports.append(report_entry)
+        processed_reports.append(processed_entry)  # type: ignore[arg-type]
         staged_files.append(staged_overlay_path)
-        total_in += int(report_entry["inputBytes"])
-        total_out += int(report_entry["outputBytes"])
+        total_in += int(processed_entry["inputBytes"])  # type: ignore[typeddict-item]
+        total_out += int(processed_entry["outputBytes"])  # type: ignore[typeddict-item]
 
     manifest: dict[str, object] = {
         "schemaVersion": 1,
@@ -203,7 +217,7 @@ def stage_floor_assets(
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     staged_files.append(manifest_path)
 
-    report: dict[str, object] = {
+    report: AssetPrepReport = {
         "floorId": floor_input.floor_id,
         "mode": floor_input.mode,
         "sourceWidth": floor_input.source_width,

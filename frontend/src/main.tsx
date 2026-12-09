@@ -4,21 +4,31 @@ import "./styles/tokens.css";
 import "./styles/global.css";
 import App from "./App";
 import { createAppHaClient } from "./adapters/createHaClient";
-import { DemoConfigLoader } from "./demo/demoConfigLoader";
+import type { HaClientAdapter } from "./contracts";
+import { DemoConfigLoader, createDemoHaClient } from "./demo/demoConfigLoader";
 
 const configLoader = new DemoConfigLoader(import.meta.env.BASE_URL);
-const haClient = createAppHaClient({
-  env: {
-    DEV: import.meta.env.DEV,
-    VITE_HA_MODE: import.meta.env.VITE_HA_MODE,
-    VITE_HA_URL: import.meta.env.VITE_HA_URL,
-    VITE_HA_TOKEN: import.meta.env.VITE_HA_TOKEN,
-    VITE_HA_DEV_PROXY: import.meta.env.VITE_HA_DEV_PROXY,
-    VITE_EXTERNAL_CONFIG_URL: import.meta.env.VITE_EXTERNAL_CONFIG_URL,
-  },
-  configLoader,
-  runtimeOrigin: window.location.origin,
-});
+
+function createSafeInitialHaClient(): HaClientAdapter {
+  try {
+    return createAppHaClient({
+      env: {
+        DEV: import.meta.env.DEV,
+        VITE_HA_MODE: import.meta.env.VITE_HA_MODE,
+        VITE_HA_URL: import.meta.env.VITE_HA_URL,
+        VITE_HA_TOKEN: import.meta.env.VITE_HA_TOKEN,
+        VITE_HA_DEV_PROXY: import.meta.env.VITE_HA_DEV_PROXY,
+      },
+      configLoader,
+      runtimeOrigin: window.location.origin,
+    });
+  } catch (err) {
+    console.error("Falling back to Demo HA client:", err);
+    return createDemoHaClient(configLoader);
+  }
+}
+
+const haClient = createSafeInitialHaClient();
 
 const rootElement = document.getElementById("root");
 if (!rootElement) {

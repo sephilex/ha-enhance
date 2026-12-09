@@ -339,15 +339,15 @@ describe("LiveHaClient", () => {
     await client.connect();
 
     await expect(client.getCameraCapabilities("camera.demo_front_porch")).resolves.toEqual({
-      snapshotUrl: "/api/camera_proxy/camera.demo_front_porch?token=abc",
+      snapshotUrl: "http://homeassistant.local:8123/api/camera_proxy/camera.demo_front_porch?token=abc",
       streamTypes: ["snapshot"],
     });
     await expect(client.getCameraCapabilities("camera.demo_side_gate")).resolves.toEqual({
-      snapshotUrl: "/api/camera_proxy/camera.demo_side_gate",
+      snapshotUrl: "http://homeassistant.local:8123/api/camera_proxy/camera.demo_side_gate",
       streamTypes: ["snapshot"],
     });
     await expect(client.getCameraCapabilities("camera.demo_unknown")).resolves.toEqual({
-      snapshotUrl: "/api/camera_proxy/camera.demo_unknown",
+      snapshotUrl: "http://homeassistant.local:8123/api/camera_proxy/camera.demo_unknown",
       streamTypes: ["snapshot"],
     });
 
@@ -394,7 +394,7 @@ describe("LiveHaClient", () => {
       "light.demo_living_ceiling": makeLight("light.demo_living_ceiling", "off"),
     });
     await expect(client.getCameraCapabilities("camera.demo_front_porch")).resolves.toEqual({
-      snapshotUrl: "/api/camera_proxy/camera.demo_front_porch",
+      snapshotUrl: "http://homeassistant.local:8123/api/camera_proxy/camera.demo_front_porch",
       streamTypes: ["snapshot"],
     });
   });

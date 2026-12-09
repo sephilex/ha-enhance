@@ -20,7 +20,7 @@
   border-radius: var(--radius-pill);
   border: 1px solid var(--color-accent-amber-border);
   background: var(--color-surface-glass-strong);
-  color: #fef3c7;
+  color: var(--color-accent-amber-bright);
   font-size: 0.88rem;
   font-weight: 500;
   line-height: 1.4;
@@ -49,8 +49,9 @@
   background: var(--color-status-danger);
 }
 
-@supports (backdrop-filter: blur(12px)) {
+@supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
   .banner {
+    -webkit-backdrop-filter: blur(12px);
     backdrop-filter: blur(12px);
   }
 }

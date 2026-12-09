@@ -439,6 +439,7 @@ def load_folder_floor(
     source_width, source_height = source_dims
     overlays: list[OverlaySource] = []
     seen_ids: set[str] = set()
+    seen_entity_ids: dict[str, str] = {}
 
     for overlay_path in overlay_files:
         w, h = _read_raster_dimensions(overlay_path, label="overlay image")
@@ -458,6 +459,13 @@ def load_folder_floor(
         entity_id = entity_map.get(overlay_id) or entity_map.get(overlay_path.stem)
         if not entity_id:
             entity_id = f"light.{sanitize_entity_slug(overlay_path.stem, fallback='overlay')}"
+
+        if entity_id in seen_entity_ids:
+            raise AssetPrepError(
+                f"Normalized entityId '{entity_id}' collides between "
+                f"'{seen_entity_ids[entity_id]}' and '{overlay_path.name}'; use --entity-map to disambiguate."
+            )
+        seen_entity_ids[entity_id] = overlay_path.name
 
         overlays.append(
             OverlaySource(

@@ -218,10 +218,15 @@ export class LiveHaClient<
   async getCameraCapabilities(entityId: string): Promise<CameraCapabilities> {
     const entity = this.entities[entityId];
     const entityPicture = entity?.attributes?.entity_picture;
-    const snapshotUrl =
+    const rawUrl =
       typeof entityPicture === "string" && entityPicture.trim().length > 0
-        ? entityPicture
+        ? entityPicture.trim()
         : `/api/camera_proxy/${encodeURIComponent(entityId)}`;
+
+    const snapshotUrl =
+      /^(?:https?:|data:|blob:)/i.test(rawUrl) || !this.hassUrl
+        ? rawUrl
+        : `${this.hassUrl}${rawUrl.startsWith("/") ? rawUrl : `/${rawUrl}`}`;
 
     return {
       snapshotUrl,
@@ -264,6 +269,7 @@ export class LiveHaClient<
         return;
       }
 
+      this.teardownConnection();
       this.conn = createdConn;
       this.attachConnectionListeners(createdConn, epoch);
       this.resubscribeEntities(createdConn, epoch);
