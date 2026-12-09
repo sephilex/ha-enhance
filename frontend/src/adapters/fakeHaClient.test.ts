@@ -160,16 +160,22 @@ describe("FakeHaClient", () => {
 
   it("returns stubbed camera capabilities", async () => {
     const client = new FakeHaClient();
+    const negotiateWebRtc = vi.fn(async () => ({ answerSdp: "v=0" }));
     client.setCameraCapabilities("camera.demo_front_porch", {
       snapshotUrl: "/demo/camera-porch.svg",
       streamTypes: ["webrtc", "snapshot"],
       getStreamUrl: async (type) => `/demo/stream/${type}`,
+      negotiateWebRtc,
+      snapshotRefreshMs: 2500,
     });
 
     const caps = await client.getCameraCapabilities("camera.demo_front_porch");
     expect(caps.snapshotUrl).toBe("/demo/camera-porch.svg");
     expect(caps.streamTypes).toEqual(["webrtc", "snapshot"]);
+    expect(caps.snapshotRefreshMs).toBe(2500);
     expect(await caps.getStreamUrl?.("webrtc")).toBe("/demo/stream/webrtc");
+    expect(await caps.negotiateWebRtc?.("v=0")).toEqual({ answerSdp: "v=0" });
+    expect(negotiateWebRtc).toHaveBeenCalledWith("v=0");
   });
 
   it("defers offline state mutations until simulateReconnect and supports full resynced state snapshots", () => {

@@ -294,4 +294,39 @@ describe("Walking skeleton dashboard E2E", () => {
     expect(livingCeilingPin).toHaveAttribute("aria-busy", "false");
     expect(livingCeilingPin).toHaveAttribute("aria-pressed", "true");
   });
+
+  it("renders camera snapshot first and falls back cleanly on MJPEG stream error in App", async () => {
+    const user = userEvent.setup();
+    const configLoader = new DemoConfigLoader("/");
+    const haClient = createDemoHaClient(configLoader);
+    haClient.setCameraCapabilities("camera.demo_front_porch", {
+      snapshotUrl: "/demo/camera-porch.svg",
+      streamTypes: ["mjpeg", "snapshot"],
+      getStreamUrl: async (type) => (type === "mjpeg" ? "/demo/live-mjpeg" : ""),
+    });
+
+    render(<App haClient={haClient} configLoader={configLoader} />);
+
+    await screen.findByRole("heading", { level: 1, name: "HA Enhance Demo" });
+    const main = screen.getByRole("main");
+    await user.click(within(main).getByRole("button", { name: /Front Porch/i }));
+
+    const dialog = screen.getByRole("dialog");
+    expect(
+      await within(dialog).findByRole("img", { name: /Front Porch snapshot/i }),
+    ).toHaveAttribute("src", "/demo/camera-porch.svg");
+
+    const liveMjpeg = await within(dialog).findByRole("img", {
+      name: /Front Porch live stream/i,
+    });
+    expect(liveMjpeg).toHaveAttribute("src", "/demo/live-mjpeg");
+
+    fireEvent.error(liveMjpeg);
+    expect(
+      await within(dialog).findByText("Snapshot"),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("img", { name: /Front Porch snapshot/i }),
+    ).toHaveAttribute("src", "/demo/camera-porch.svg");
+  });
 });
