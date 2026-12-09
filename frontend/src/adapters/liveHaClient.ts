@@ -18,12 +18,14 @@ import {
 import type {
   CallServiceParams,
   CameraCapabilities,
+  CameraStreamType,
   ConnectionStatus,
   HaClientAdapter,
   HaEntityState,
 } from "../contracts";
 
 export const HA_ENHANCE_OAUTH_STORAGE_KEY = "ha_enhance_oauth_tokens";
+const CAMERA_ENTITY_FEATURE_STREAM = 2;
 
 export type LiveHaAuthMode = "token" | "oauth";
 
@@ -151,6 +153,20 @@ function stripOAuthCallbackParams(): void {
   } catch {
     // Ignore history API errors in restricted environments.
   }
+}
+
+function appendQueryToken(rawUrl: string, accessToken: string): string {
+  if (!accessToken || /^(?:data:|blob:)/i.test(rawUrl)) {
+    return rawUrl;
+  }
+  const hashIndex = rawUrl.indexOf("#");
+  const beforeHash = hashIndex >= 0 ? rawUrl.slice(0, hashIndex) : rawUrl;
+  const hash = hashIndex >= 0 ? rawUrl.slice(hashIndex) : "";
+  if (/[?&]token=/i.test(beforeHash)) {
+    return rawUrl;
+  }
+  const separator = beforeHash.includes("?") ? "&" : "?";
+  return `${beforeHash}${separator}token=${encodeURIComponent(accessToken)}${hash}`;
 }
 
 function cloneStates(states: Record<string, HaEntityState>): Record<string, HaEntityState> {
@@ -332,13 +348,11 @@ export class LiveHaClient<
   }
 
   async callService(params: CallServiceParams): Promise<void> {
-    if (!this.conn || this.status !== "connected") {
-      throw new Error("Home Assistant client is not connected");
-    }
+    const conn = this.requireConnectedConn();
 
     try {
       await this.transport.callService(
-        this.conn,
+        conn,
         params.domain,
         params.service,
         params.serviceData,
@@ -351,27 +365,139 @@ export class LiveHaClient<
 
   async getCameraCapabilities(entityId: string): Promise<CameraCapabilities> {
     const entity = this.entities[entityId];
-    const entityPicture = entity?.attributes?.entity_picture;
-    const rawUrl =
+    const attrs = entity?.attributes;
+    const entityPicture = attrs?.entity_picture;
+    const rawSnapshotUrl =
       typeof entityPicture === "string" && entityPicture.trim().length > 0
         ? entityPicture.trim()
         : `/api/camera_proxy/${encodeURIComponent(entityId)}`;
 
-    const snapshotUrl =
-      /^(?:https?:|data:|blob:)/i.test(rawUrl) || !this.hassUrl
-        ? rawUrl
-        : `${this.hassUrl}${rawUrl.startsWith("/") ? rawUrl : `/${rawUrl}`}`;
+    const rawAccessToken = attrs?.access_token;
+    const accessToken =
+      typeof rawAccessToken === "string" && rawAccessToken.trim().length > 0
+        ? rawAccessToken.trim()
+        : "";
 
-    return {
-      snapshotUrl,
-      streamTypes: ["snapshot"],
+    const snapshotUrl = this.resolveUrl(
+      accessToken ? appendQueryToken(rawSnapshotUrl, accessToken) : rawSnapshotUrl,
+    );
+
+    const supportedFeatures = attrs?.supported_features;
+    const rawStreamType = attrs?.frontend_stream_type;
+    const frontendStreamType =
+      typeof rawStreamType === "string" ? rawStreamType.trim().toLowerCase() : "";
+    const connected = this.isConnected();
+
+    const supportsWebRtc = frontendStreamType === "webrtc" && connected;
+    const supportsHls =
+      (typeof supportedFeatures === "number" &&
+        Number.isFinite(supportedFeatures) &&
+        (supportedFeatures & CAMERA_ENTITY_FEATURE_STREAM) !== 0) ||
+      frontendStreamType === "hls";
+    const supportsMjpeg =
+      accessToken.length > 0 || ((supportsHls || supportsWebRtc) && connected);
+
+    if (!supportsWebRtc && !supportsHls && !supportsMjpeg) {
+      return {
+        snapshotUrl,
+        streamTypes: ["snapshot"],
+      };
+    }
+
+    const streamTypes: CameraStreamType[] = [];
+    if (supportsWebRtc) {
+      streamTypes.push("webrtc");
+    }
+    if (supportsHls) {
+      streamTypes.push("hls");
+    }
+    if (supportsMjpeg) {
+      streamTypes.push("mjpeg");
+    }
+    streamTypes.push("snapshot");
+
+    const getStreamUrl = async (type: string): Promise<string> => {
+      if (type === "snapshot") {
+        return snapshotUrl;
+      }
+      if (type === "mjpeg") {
+        const basePath = `/api/camera_proxy_stream/${encodeURIComponent(entityId)}`;
+        if (accessToken) {
+          return this.resolveUrl(appendQueryToken(basePath, accessToken));
+        }
+        const signedPath = await this.signPath(basePath);
+        return this.resolveUrl(signedPath);
+      }
+      if (type === "hls") {
+        const conn = this.requireConnectedConn();
+        try {
+          const result = await conn.sendMessagePromise<{ url?: unknown }>({
+            type: "camera/stream",
+            entity_id: entityId,
+            format: "hls",
+          });
+          if (!result || typeof result.url !== "string" || result.url.trim().length === 0) {
+            throw new Error("Home Assistant camera/stream returned an invalid response");
+          }
+          return this.resolveUrl(result.url);
+        } catch (err) {
+          throw normalizeHaError(err);
+        }
+      }
+      throw new Error(`Unsupported camera stream type: ${type}`);
     };
+
+    const capabilities: CameraCapabilities = {
+      snapshotUrl,
+      streamTypes,
+      getStreamUrl,
+    };
+
+    if (supportsWebRtc) {
+      capabilities.negotiateWebRtc = async (
+        offerSdp: string,
+        signal?: AbortSignal,
+      ): Promise<{ answerSdp: string }> => {
+        if (signal?.aborted) {
+          throw new Error("WebRTC negotiation aborted");
+        }
+        const conn = this.requireConnectedConn();
+        try {
+          const result = await conn.sendMessagePromise<{
+            answer?: unknown;
+            answerSdp?: unknown;
+            sdp?: unknown;
+          }>({
+            type: "camera/webrtc/offer",
+            entity_id: entityId,
+            offer: offerSdp,
+          });
+          if (signal?.aborted) {
+            throw new Error("WebRTC negotiation aborted");
+          }
+          const candidate =
+            typeof result?.answer === "string"
+              ? result.answer
+              : typeof result?.answerSdp === "string"
+                ? result.answerSdp
+                : typeof result?.sdp === "string"
+                  ? result.sdp
+                  : "";
+          if (!candidate.trim()) {
+            throw new Error("Home Assistant camera/webrtc/offer returned an invalid response");
+          }
+          return { answerSdp: candidate };
+        } catch (err) {
+          throw normalizeHaError(err);
+        }
+      };
+    }
+
+    return capabilities;
   }
 
   async signPath(path: string, expiresSeconds?: number): Promise<string> {
-    if (!this.conn || this.status !== "connected") {
-      throw new Error("Home Assistant client is not connected");
-    }
+    const conn = this.requireConnectedConn();
 
     const message: { type: string; path: string; expires?: number } = {
       type: "auth/sign_path",
@@ -382,7 +508,7 @@ export class LiveHaClient<
     }
 
     try {
-      const result = await this.conn.sendMessagePromise<{ path: string }>(message);
+      const result = await conn.sendMessagePromise<{ path: string }>(message);
       if (!result || typeof result.path !== "string") {
         throw new Error("Home Assistant auth/sign_path returned an invalid response");
       }
@@ -390,6 +516,28 @@ export class LiveHaClient<
     } catch (err) {
       throw normalizeHaError(err);
     }
+  }
+
+  private isConnected(): boolean {
+    return Boolean(this.conn && this.status === "connected");
+  }
+
+  private requireConnectedConn(): TConn {
+    if (!this.conn || this.status !== "connected") {
+      throw new Error("Home Assistant client is not connected");
+    }
+    return this.conn;
+  }
+
+  private resolveUrl(rawUrl: string): string {
+    const trimmed = rawUrl.trim();
+    if (!trimmed) {
+      return "";
+    }
+    if (/^(?:https?:|data:|blob:)/i.test(trimmed) || !this.hassUrl) {
+      return trimmed;
+    }
+    return `${this.hassUrl}${trimmed.startsWith("/") ? trimmed : `/${trimmed}`}`;
   }
 
   private getStorage(): Storage | null {

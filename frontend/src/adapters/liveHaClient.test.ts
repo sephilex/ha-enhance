@@ -25,7 +25,9 @@ interface FakeConnHarness {
   listenerCount: (event: LiveHaConnectionEvent) => number;
 }
 
-function createFakeConnection(): FakeConnHarness {
+function createFakeConnection(options?: {
+  onSendMessage?: (message: { type: string; [key: string]: unknown }) => Promise<unknown>;
+}): FakeConnHarness {
   const listeners = new Map<LiveHaConnectionEvent, Set<LiveHaConnectionListener>>();
   const sentMessages: Array<{ type: string; [key: string]: unknown }> = [];
   let closeCalls = 0;
@@ -47,6 +49,9 @@ function createFakeConnection(): FakeConnHarness {
     },
     async sendMessagePromise<Result>(message: { type: string; [key: string]: unknown }) {
       sentMessages.push(message);
+      if (options?.onSendMessage) {
+        return (await options.onSendMessage(message)) as Result;
+      }
       if (message.type === "auth/sign_path") {
         const rawPath = String(message.path ?? "");
         const expires = message.expires !== undefined ? `&expires=${String(message.expires)}` : "";
@@ -101,8 +106,9 @@ function createFakeTransport(options?: {
   connectError?: unknown;
   initialEntities?: Record<string, HaEntityState>;
   resyncEntities?: Record<string, HaEntityState>;
+  onSendMessage?: (message: { type: string; [key: string]: unknown }) => Promise<unknown>;
 }): FakeTransportControl {
-  const harness = createFakeConnection();
+  const harness = createFakeConnection({ onSendMessage: options?.onSendMessage });
   let activeOnChange: ((states: Record<string, HaEntityState>) => void) | null = null;
   let subscribeCount = 0;
   let unsubscribeCount = 0;
@@ -370,6 +376,205 @@ describe("LiveHaClient", () => {
       { type: "auth/sign_path", path: "/api/ha_enhance/config", expires: 60 },
       { type: "auth/sign_path", path: "/api/ha_enhance/config" },
     ]);
+  });
+
+  it("attaches access_token to snapshotUrl and exposes mjpeg stream when access_token is present", async () => {
+    const ctrl = createFakeTransport({
+      initialEntities: {
+        "camera.demo_driveway": {
+          entity_id: "camera.demo_driveway",
+          state: "idle",
+          attributes: {
+            access_token: "cam token/1",
+          },
+        },
+        "camera.demo_garage": {
+          entity_id: "camera.demo_garage",
+          state: "idle",
+          attributes: {
+            entity_picture: "/api/camera_proxy/camera.demo_garage?width=640",
+            access_token: "tok-garage",
+          },
+        },
+        "camera.demo_already_signed": {
+          entity_id: "camera.demo_already_signed",
+          state: "idle",
+          attributes: {
+            entity_picture: "/api/camera_proxy/camera.demo_already_signed?token=existing",
+            access_token: "tok-other",
+          },
+        },
+      },
+    });
+    const client = new LiveHaClient({
+      hassUrl: "http://homeassistant.local:8123",
+      token: "test-token",
+      transport: ctrl.transport,
+    });
+    await client.connect();
+
+    const drivewayCaps = await client.getCameraCapabilities("camera.demo_driveway");
+    expect(drivewayCaps.snapshotUrl).toBe(
+      "http://homeassistant.local:8123/api/camera_proxy/camera.demo_driveway?token=cam%20token%2F1",
+    );
+    expect(drivewayCaps.streamTypes).toEqual(["mjpeg", "snapshot"]);
+    expect(drivewayCaps.negotiateWebRtc).toBeUndefined();
+    await expect(drivewayCaps.getStreamUrl?.("mjpeg")).resolves.toBe(
+      "http://homeassistant.local:8123/api/camera_proxy_stream/camera.demo_driveway?token=cam%20token%2F1",
+    );
+
+    const garageCaps = await client.getCameraCapabilities("camera.demo_garage");
+    expect(garageCaps.snapshotUrl).toBe(
+      "http://homeassistant.local:8123/api/camera_proxy/camera.demo_garage?width=640&token=tok-garage",
+    );
+    expect(garageCaps.streamTypes).toEqual(["mjpeg", "snapshot"]);
+
+    const existingCaps = await client.getCameraCapabilities("camera.demo_already_signed");
+    expect(existingCaps.snapshotUrl).toBe(
+      "http://homeassistant.local:8123/api/camera_proxy/camera.demo_already_signed?token=existing",
+    );
+    expect(existingCaps.streamTypes).toEqual(["mjpeg", "snapshot"]);
+  });
+
+  it("advertises hls when supported_features & 2 or frontend_stream_type === hls and resolves camera/stream URL", async () => {
+    const ctrl = createFakeTransport({
+      initialEntities: {
+        "camera.demo_hls_feature": {
+          entity_id: "camera.demo_hls_feature",
+          state: "streaming",
+          attributes: {
+            supported_features: 2,
+            access_token: "hls-tok",
+          },
+        },
+        "camera.demo_hls_attr": {
+          entity_id: "camera.demo_hls_attr",
+          state: "idle",
+          attributes: {
+            frontend_stream_type: "hls",
+          },
+        },
+      },
+      onSendMessage: async (message) => {
+        if (message.type === "camera/stream") {
+          return { url: `/api/hls/stream-${String(message.entity_id)}/playlist.m3u8` };
+        }
+        if (message.type === "auth/sign_path") {
+          return { path: `${String(message.path)}?authSig=mjpeg-sig` };
+        }
+        throw new Error(`Unexpected message type: ${message.type}`);
+      },
+    });
+    const client = new LiveHaClient({
+      hassUrl: "http://homeassistant.local:8123",
+      token: "test-token",
+      transport: ctrl.transport,
+    });
+    await client.connect();
+
+    const featureCaps = await client.getCameraCapabilities("camera.demo_hls_feature");
+    expect(featureCaps.streamTypes).toEqual(["hls", "mjpeg", "snapshot"]);
+    await expect(featureCaps.getStreamUrl?.("hls")).resolves.toBe(
+      "http://homeassistant.local:8123/api/hls/stream-camera.demo_hls_feature/playlist.m3u8",
+    );
+    await expect(featureCaps.getStreamUrl?.("mjpeg")).resolves.toBe(
+      "http://homeassistant.local:8123/api/camera_proxy_stream/camera.demo_hls_feature?token=hls-tok",
+    );
+
+    const attrCaps = await client.getCameraCapabilities("camera.demo_hls_attr");
+    expect(attrCaps.streamTypes).toEqual(["hls", "mjpeg", "snapshot"]);
+    await expect(attrCaps.getStreamUrl?.("hls")).resolves.toBe(
+      "http://homeassistant.local:8123/api/hls/stream-camera.demo_hls_attr/playlist.m3u8",
+    );
+    // Without access_token while connected, mjpeg falls back to signPath
+    await expect(attrCaps.getStreamUrl?.("mjpeg")).resolves.toBe(
+      "http://homeassistant.local:8123/api/camera_proxy_stream/camera.demo_hls_attr?authSig=mjpeg-sig",
+    );
+
+    expect(ctrl.harness.sentMessages).toEqual([
+      { type: "camera/stream", entity_id: "camera.demo_hls_feature", format: "hls" },
+      { type: "camera/stream", entity_id: "camera.demo_hls_attr", format: "hls" },
+      { type: "auth/sign_path", path: "/api/camera_proxy_stream/camera.demo_hls_attr" },
+    ]);
+  });
+
+  it("advertises webrtc first when frontend_stream_type === webrtc and connected, and negotiates SDP via WS", async () => {
+    const ctrl = createFakeTransport({
+      initialEntities: {
+        "camera.demo_webrtc": {
+          entity_id: "camera.demo_webrtc",
+          state: "streaming",
+          attributes: {
+            frontend_stream_type: "webrtc",
+            supported_features: 2,
+            access_token: "rtc-tok",
+          },
+        },
+      },
+      onSendMessage: async (message) => {
+        if (message.type === "camera/webrtc/offer") {
+          return { answer: "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\n" };
+        }
+        throw new Error(`Unexpected message type: ${message.type}`);
+      },
+    });
+    const client = new LiveHaClient({
+      hassUrl: "http://homeassistant.local:8123",
+      token: "test-token",
+      transport: ctrl.transport,
+    });
+    await client.connect();
+
+    const caps = await client.getCameraCapabilities("camera.demo_webrtc");
+    expect(caps.streamTypes).toEqual(["webrtc", "hls", "mjpeg", "snapshot"]);
+    expect(typeof caps.negotiateWebRtc).toBe("function");
+
+    await expect(caps.negotiateWebRtc?.("offer-sdp-1")).resolves.toEqual({
+      answerSdp: "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\n",
+    });
+    expect(ctrl.harness.sentMessages).toEqual([
+      { type: "camera/webrtc/offer", entity_id: "camera.demo_webrtc", offer: "offer-sdp-1" },
+    ]);
+
+    // Invalid response throws cleanly
+    ctrl.harness.conn.sendMessagePromise = async () => ({ unexpected: true }) as never;
+    await expect(caps.negotiateWebRtc?.("offer-sdp-2")).rejects.toThrow(/webrtc/i);
+  });
+
+  it("throws clean Errors when getStreamUrl or negotiateWebRtc is invoked while disconnected or on invalid WS response", async () => {
+    const ctrl = createFakeTransport({
+      initialEntities: {
+        "camera.demo_cam": {
+          entity_id: "camera.demo_cam",
+          state: "idle",
+          attributes: {
+            frontend_stream_type: "webrtc",
+            supported_features: 2,
+          },
+        },
+      },
+      onSendMessage: async () => ({ url: "" }),
+    });
+    const client = new LiveHaClient({
+      hassUrl: "http://homeassistant.local:8123",
+      token: "test-token",
+      transport: ctrl.transport,
+    });
+    await client.connect();
+
+    const caps = await client.getCameraCapabilities("camera.demo_cam");
+
+    // Invalid HLS response while connected throws cleanly
+    await expect(caps.getStreamUrl?.("hls")).rejects.toThrow(/camera\/stream/i);
+
+    // After disconnect, WS-dependent stream methods throw cleanly
+    await client.disconnect();
+    await expect(client.signPath("/api/camera_proxy/camera.demo_cam")).rejects.toThrow(
+      /not connected/i,
+    );
+    await expect(caps.getStreamUrl?.("hls")).rejects.toThrow(/not connected/i);
+    await expect(caps.getStreamUrl?.("mjpeg")).rejects.toThrow(/not connected/i);
+    await expect(caps.negotiateWebRtc?.("offer-sdp")).rejects.toThrow(/not connected/i);
   });
 
   it("cleans up subscriptions, connection listeners, cached state, and closes socket on disconnect", async () => {
