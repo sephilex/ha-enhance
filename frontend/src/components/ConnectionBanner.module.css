@@ -1,12 +1,15 @@
 .bannerRegion {
   position: fixed;
-  top: 1rem;
+  top: calc(1rem + env(safe-area-inset-top, 0px));
   left: 0;
   right: 0;
-  z-index: 20;
+  z-index: 30;
   display: flex;
   justify-content: center;
-  padding: 0 1rem;
+  padding-top: 0;
+  padding-right: calc(1rem + env(safe-area-inset-right, 0px));
+  padding-bottom: 0;
+  padding-left: calc(1rem + env(safe-area-inset-left, 0px));
   pointer-events: none;
 }
 

@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState, type ComponentType } from "react";
 import { ConnectionBanner } from "./components/ConnectionBanner";
-import { MainCanvasSlot, type ViewportSlotProps } from "./components/MainCanvasSlot";
+import type { ViewportSlotProps } from "./components/MainCanvasSlot";
 import { ModalHost } from "./components/ModalHost";
-import { Sidebar } from "./components/Sidebar";
+import { ResponsiveShell } from "./components/ResponsiveShell";
 import { ToastHost } from "./components/ToastHost";
 import type { ConfigLoader, HaClientAdapter } from "./contracts";
 import { DEFAULT_LOCALE, type Locale } from "./i18n/messages";
@@ -41,18 +41,21 @@ function DashboardShell({ viewport }: { viewport?: ComponentType<ViewportSlotPro
   }
 
   return (
-    <div className={styles.shell}>
-      <Sidebar />
-      <MainCanvasSlot viewport={viewport} />
-      <ConnectionBanner />
-      <ModalHost />
-      <ToastHost />
-      {error && (
-        <div role="alert" className={styles.errorBanner}>
-          {error}
-        </div>
-      )}
-    </div>
+    <ResponsiveShell
+      viewport={viewport}
+      overlays={
+        <>
+          <ConnectionBanner />
+          <ModalHost />
+          <ToastHost />
+          {error && (
+            <div role="alert" className={styles.errorBanner}>
+              {error}
+            </div>
+          )}
+        </>
+      }
+    />
   );
 }
 
