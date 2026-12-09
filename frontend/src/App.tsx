@@ -1,4 +1,5 @@
 import { useEffect, useMemo, type ComponentType } from "react";
+import { ConnectionBanner } from "./components/ConnectionBanner";
 import { MainCanvasSlot, type ViewportSlotProps } from "./components/MainCanvasSlot";
 import { ModalHost } from "./components/ModalHost";
 import { Sidebar } from "./components/Sidebar";
@@ -38,6 +39,7 @@ function DashboardShell({ viewport }: { viewport?: ComponentType<ViewportSlotPro
     <div className={styles.shell}>
       <Sidebar />
       <MainCanvasSlot viewport={viewport} />
+      <ConnectionBanner />
       <ModalHost />
       {error && (
         <div role="alert" className={styles.errorBanner}>

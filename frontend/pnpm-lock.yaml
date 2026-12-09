@@ -8,6 +8,9 @@ importers:
 
   .:
     dependencies:
+      home-assistant-js-websocket:
+        specifier: ^9.9.0
+        version: 9.9.0
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -483,6 +486,9 @@ packages:
     resolution: {integrity: sha512-5xoDfX+fL7faATnagmWPpbFtwh/R77WmMMqqHGS65C3vvB0YHrgF+B1YmZ3441tMj5n63k0212XNoJwzlhffQw==}
     engines: {node: ^8.16.0 || ^10.6.0 || >=11.0.0}
     os: [darwin]
+
+  home-assistant-js-websocket@9.9.0:
+    resolution: {integrity: sha512-HCWHJcaLoB+nnXFb67PHOCJ5Uc0+7NwjpJbM4fqoVYfiI3Ea9HRPl5QRChGUuuN7wzfPfCBed6xtIVC+HxPANA==}
 
   html-encoding-sniffer@7.0.0:
     resolution: {integrity: sha512-UikN5yr7xsCDAq87Or5or0PAlD3HJJOKVzM05az588WnpDJ4Ux7a2A53Qi6gofGg2/EtvF/H4hCi/TXfCW4Y6w==}
@@ -1123,6 +1129,8 @@ snapshots:
 
   fsevents@2.3.3:
     optional: true
+
+  home-assistant-js-websocket@9.9.0: {}
 
   html-encoding-sniffer@7.0.0:
     dependencies:
