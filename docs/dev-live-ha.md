@@ -68,13 +68,13 @@ The browser connects to `window.location.origin` (same origin as the Vite dev se
 
 ## 4. Safari 15 Build & Token-Stripping Verification
 
-Production builds (`vite build`) enforce two safeguards so developer tokens and local `.env.local` dev settings never leak or break built bundles:
+Production builds (`vite build`) enforce three safeguards so developer tokens and local `.env.local` dev settings never leak or break built bundles:
 
 1. `frontend/vite.config.ts` defines `VITE_HA_MODE="demo"`, clears `VITE_HA_TOKEN` / `VITE_HA_URL` / `VITE_HA_DEV_PROXY` when `command === "build"`, and runs a bundle-inspection plugin (`ha-enhance-strip-dev-env-guard`) that fails the build if non-empty dev token/URL values appear in emitted assets.
 2. `resolveHaClientConfig` in `frontend/src/adapters/createHaClient.ts` rejects `VITE_HA_MODE=live` whenever `env.DEV !== true`.
 3. `frontend/src/tooling/buildSecurity.test.ts` automatically verifies token/URL stripping and proxy disabling during `pnpm run verify`.
 
-Verify both safeguards and Safari 15.6 CSS/JS targets cleanly from a shell without leaving `.env.local` secrets behind:
+Verify these safeguards and Safari 15.6 CSS/JS targets cleanly from a shell without leaving `.env.local` secrets behind:
 
 ```sh
 cd frontend

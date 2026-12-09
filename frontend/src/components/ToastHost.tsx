@@ -25,7 +25,7 @@ interface ToastItemProps {
   toast: ToastNotification;
   closeLabel: string;
   autoDismissMs: number;
-  useStatusRole: boolean;
+  supportsAriaNotify: boolean;
   registerCloseButton: (id: string, el: HTMLButtonElement | null) => void;
   registerToastElement: (id: string, el: HTMLDivElement | null) => void;
   onDismiss: (id: string, triggeredByUser: boolean) => void;
@@ -46,7 +46,7 @@ function ToastItem({
   toast,
   closeLabel,
   autoDismissMs,
-  useStatusRole,
+  supportsAriaNotify,
   registerCloseButton,
   registerToastElement,
   onDismiss,
@@ -126,7 +126,8 @@ function ToastItem({
   return (
     <div
       ref={(el) => registerToastElement(toast.id, el)}
-      role={useStatusRole ? "status" : "alert"}
+      role={supportsAriaNotify ? "group" : "alert"}
+      aria-labelledby={supportsAriaNotify ? messageId : undefined}
       className={`${styles.toast} ${getSeverityClass(toast.severity)}`}
       onFocus={handleFocus}
       onBlur={handleBlur}
@@ -155,7 +156,8 @@ export interface ToastHostProps {
 
 /**
  * Accessible toast stack host using popover="manual" (progressive enhancement),
- * ariaNotify() + role="alert" live announcements, focus-paused auto-dismiss, and focus restoration.
+ * ariaNotify() when available (with role="alert" live-region fallback on Safari 15.6 / older browsers),
+ * focus-paused auto-dismiss, and focus restoration.
  */
 export function ToastHost({ autoDismissMs = DEFAULT_AUTO_DISMISS_MS }: ToastHostProps) {
   const toasts = useDashboardStore((s) => s.toasts);
@@ -331,7 +333,7 @@ export function ToastHost({ autoDismissMs = DEFAULT_AUTO_DISMISS_MS }: ToastHost
             toast={toast}
             closeLabel={messages.closeLabel}
             autoDismissMs={autoDismissMs}
-            useStatusRole={supportsAriaNotify}
+            supportsAriaNotify={supportsAriaNotify}
             registerCloseButton={registerCloseButton}
             registerToastElement={registerToastElement}
             onDismiss={handleDismiss}

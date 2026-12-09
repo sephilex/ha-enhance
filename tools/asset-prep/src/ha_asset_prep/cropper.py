@@ -5,8 +5,8 @@ import hashlib
 import io
 import json
 import os
-import shutil
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -82,6 +82,18 @@ def _stage_base_image(
     return ref, report_entry, staged_path
 
 
+@dataclass(frozen=True, slots=True)
+class _ProcessedOverlayOutcome:
+    manifest_entry: dict[str, Any]
+    report_entry: ProcessedOverlayReport
+    staged_path: Path
+
+
+@dataclass(frozen=True, slots=True)
+class _SkippedOverlayOutcome:
+    report_entry: SkippedOverlayReport
+
+
 def _stage_overlay(
     overlay: OverlaySource,
     staging_dir: Path,
@@ -92,7 +104,7 @@ def _stage_overlay(
     quality: int,
     lossless: bool,
     alpha_threshold: int,
-) -> tuple[dict[str, Any] | None, ProcessedOverlayReport | SkippedOverlayReport, Path | None]:
+) -> _ProcessedOverlayOutcome | _SkippedOverlayOutcome:
     input_bytes = overlay.source_path.stat().st_size
 
     with Image.open(overlay.source_path) as img:
@@ -105,13 +117,14 @@ def _stage_overlay(
         bbox = alpha_for_bbox.getbbox()
 
         if bbox is None:
-            skipped_entry: SkippedOverlayReport = {
-                "id": overlay.id,
-                "entityId": overlay.entity_id,
-                "source": overlay.source_path.name,
-                "reason": "fully_transparent",
-            }
-            return None, skipped_entry, None
+            return _SkippedOverlayOutcome(
+                report_entry={
+                    "id": overlay.id,
+                    "entityId": overlay.entity_id,
+                    "source": overlay.source_path.name,
+                    "reason": "fully_transparent",
+                }
+            )
 
         left, upper, right, lower = bbox
         width = right - left
@@ -150,7 +163,11 @@ def _stage_overlay(
         "outputBytes": len(webp_bytes),
         "bytesSaved": input_bytes - len(webp_bytes),
     }
-    return manifest_overlay, report_entry, staged_path
+    return _ProcessedOverlayOutcome(
+        manifest_entry=manifest_overlay,
+        report_entry=report_entry,
+        staged_path=staged_path,
+    )
 
 
 def stage_floor_assets(
@@ -181,7 +198,7 @@ def stage_floor_assets(
     total_out = 0
 
     for overlay in floor_input.overlays:
-        manifest_entry, report_entry, staged_overlay_path = _stage_overlay(
+        outcome = _stage_overlay(
             overlay,
             staging_dir,
             source_width=floor_input.source_width,
@@ -191,16 +208,15 @@ def stage_floor_assets(
             lossless=lossless,
             alpha_threshold=alpha_threshold,
         )
-        if manifest_entry is None or staged_overlay_path is None:
-            skipped_reports.append(report_entry)  # type: ignore[arg-type]
+        if isinstance(outcome, _SkippedOverlayOutcome):
+            skipped_reports.append(outcome.report_entry)
             continue
 
-        processed_entry = report_entry  # type: ignore[assignment]
-        manifest_overlays.append(manifest_entry)
-        processed_reports.append(processed_entry)  # type: ignore[arg-type]
-        staged_files.append(staged_overlay_path)
-        total_in += int(processed_entry["inputBytes"])  # type: ignore[typeddict-item]
-        total_out += int(processed_entry["outputBytes"])  # type: ignore[typeddict-item]
+        manifest_overlays.append(outcome.manifest_entry)
+        processed_reports.append(outcome.report_entry)
+        staged_files.append(outcome.staged_path)
+        total_in += outcome.report_entry["inputBytes"]
+        total_out += outcome.report_entry["outputBytes"]
 
     manifest: dict[str, object] = {
         "schemaVersion": 1,

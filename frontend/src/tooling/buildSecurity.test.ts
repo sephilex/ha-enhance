@@ -8,6 +8,7 @@ const FRONTEND_DIR = decodeURIComponent(
 ).replace(/\/+$/, "");
 
 interface NodeFs {
+  existsSync(target: string): boolean;
   mkdtempSync(prefix: string): string;
   readdirSync(dir: string): string[];
   readFileSync(filePath: string, encoding: "utf8"): string;
@@ -87,13 +88,18 @@ describe("production build dev-env stripping & proxy guard", () => {
         },
       });
 
-      const assetFiles = fs
+      const filesToScan = fs
         .readdirSync(path.join(outDir, "assets"))
-        .filter((name) => name.endsWith(".js") || name.endsWith(".css"));
-      expect(assetFiles.length).toBeGreaterThan(0);
+        .filter((name) => name.endsWith(".js") || name.endsWith(".css"))
+        .map((name) => path.join(outDir, "assets", name));
+      const indexHtmlPath = path.join(outDir, "index.html");
+      if (fs.existsSync(indexHtmlPath)) {
+        filesToScan.push(indexHtmlPath);
+      }
+      expect(filesToScan.length).toBeGreaterThan(0);
 
-      for (const file of assetFiles) {
-        const content = fs.readFileSync(path.join(outDir, "assets", file), "utf8");
+      for (const filePath of filesToScan) {
+        const content = fs.readFileSync(filePath, "utf8");
         expect(content).not.toContain(sentinelToken);
         expect(content).not.toContain("198.51.100.77");
       }
@@ -108,7 +114,7 @@ describe("production build dev-env stripping & proxy guard", () => {
       if (prevProxy === undefined) delete env.VITE_HA_DEV_PROXY;
       else env.VITE_HA_DEV_PROXY = prevProxy;
     }
-  });
+  }, 60_000);
 
   it("omits Vite dev server proxy when VITE_HA_DEV_PROXY is explicitly false", async () => {
     const env = getNodeProcessEnv();

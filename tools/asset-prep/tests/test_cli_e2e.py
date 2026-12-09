@@ -750,6 +750,49 @@ class TestAdditionalEdgeCases:
         assert code != 0
         assert not output_dir.exists()
 
+    def test_mode_a_rejects_colliding_resolved_entity_ids(
+        self, tmp_path: Path, repo_schema_path: Path
+    ) -> None:
+        input_dir = tmp_path / "lights-collision"
+        output_dir = tmp_path / "out-lights-collision"
+        create_rgba_rect_image(input_dir / "base.png", (640, 480), fill=(15, 20, 30, 255))
+        create_rgba_rect_image(
+            input_dir / "a.png",
+            (640, 480),
+            rects=[((20, 20, 80, 80), (255, 200, 100, 255))],
+        )
+        create_rgba_rect_image(
+            input_dir / "b.png",
+            (640, 480),
+            rects=[((100, 100, 160, 160), (255, 200, 100, 255))],
+        )
+        write_json(
+            input_dir / "lights.json",
+            {
+                "schemaVersion": 3,
+                "baseImage": "base.png",
+                "resolution": {"width": 640, "height": 480},
+                "groups": [
+                    {"id": "lamp-a", "file": "a.png", "lights": ["light.demo_shared"]},
+                    {"id": "lamp-b", "file": "b.png", "lights": ["light.demo_shared"]},
+                ],
+            },
+        )
+
+        code = cli.main(
+            [
+                "prepare",
+                "--input",
+                str(input_dir),
+                "--output",
+                str(output_dir),
+                "--schema",
+                str(repo_schema_path),
+            ]
+        )
+        assert code != 0
+        assert not output_dir.exists()
+
     def test_committed_demo_manifests_stay_aligned_with_generator(
         self, tmp_path: Path, repo_schema_path: Path
     ) -> None:

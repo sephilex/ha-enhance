@@ -169,6 +169,20 @@ def _resolve_entity_id(
     return f"{default_domain}.{sanitize_entity_slug(item_id, fallback=fallback)}"
 
 
+def _register_entity_id(
+    seen_entity_ids: dict[str, str],
+    entity_id: str,
+    source_label: str,
+) -> None:
+    if entity_id in seen_entity_ids:
+        raise AssetPrepError(
+            f"Resolved entityId '{entity_id}' collides between "
+            f"'{seen_entity_ids[entity_id]}' and '{source_label}'; "
+            "adjust the source manifest or --entity-map to disambiguate."
+        )
+    seen_entity_ids[entity_id] = source_label
+
+
 def _parse_lights_json_items(
     raw_items: Any,
     *,
@@ -180,6 +194,7 @@ def _parse_lights_json_items(
     default_blend_mode: str,
     entity_map: dict[str, str],
     seen_ids: set[str],
+    seen_entity_ids: dict[str, str],
 ) -> tuple[list[OverlaySource], list[AnchorSpec]]:
     if not isinstance(raw_items, list):
         raise AssetPrepError(f"lights.json '{section_name}' must be an array")
@@ -239,6 +254,7 @@ def _parse_lights_json_items(
             entity_map=entity_map,
             default_domain=default_domain,
         )
+        _register_entity_id(seen_entity_ids, entity_id, f"{context} ({item_id})")
         anchor = _parse_anchor(
             item.get("anchor"),
             item_id=item_id,
@@ -325,6 +341,7 @@ def load_lights_json_floor(
         raise AssetPrepError("lights.json missing required 'groups' array")
 
     seen_ids: set[str] = set()
+    seen_entity_ids: dict[str, str] = {}
     group_overlays, group_anchors = _parse_lights_json_items(
         data["groups"],
         section_name="groups",
@@ -335,6 +352,7 @@ def load_lights_json_floor(
         default_blend_mode=default_blend_mode,
         entity_map=entity_map,
         seen_ids=seen_ids,
+        seen_entity_ids=seen_entity_ids,
     )
 
     screen_overlays: list[OverlaySource] = []
@@ -350,6 +368,7 @@ def load_lights_json_floor(
             default_blend_mode=default_blend_mode,
             entity_map=entity_map,
             seen_ids=seen_ids,
+            seen_entity_ids=seen_entity_ids,
         )
 
     raw_floor_id = floor_id_override or data.get("floorId")
@@ -460,12 +479,7 @@ def load_folder_floor(
         if not entity_id:
             entity_id = f"light.{sanitize_entity_slug(overlay_path.stem, fallback='overlay')}"
 
-        if entity_id in seen_entity_ids:
-            raise AssetPrepError(
-                f"Normalized entityId '{entity_id}' collides between "
-                f"'{seen_entity_ids[entity_id]}' and '{overlay_path.name}'; use --entity-map to disambiguate."
-            )
-        seen_entity_ids[entity_id] = overlay_path.name
+        _register_entity_id(seen_entity_ids, entity_id, overlay_path.name)
 
         overlays.append(
             OverlaySource(

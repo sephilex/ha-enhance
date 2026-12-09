@@ -464,12 +464,13 @@ describe("Optimistic Override Engine (#7)", () => {
 
       expect(ariaNotifySpy).toHaveBeenCalledTimes(1);
       expect(showPopoverSpy).toHaveBeenCalledTimes(1);
-      // Uses role="status" rather than role="alert" when ariaNotify is available to avoid duplicate announcements
+      // Uses non-live role="group" when ariaNotify is available to avoid duplicate live-region announcements
       expect(within(region).queryByRole("alert")).not.toBeInTheDocument();
-      const statusToast = within(region).getByRole("status");
-      expect(statusToast).toHaveTextContent(/Bridge down/);
+      expect(within(region).queryByRole("status")).not.toBeInTheDocument();
+      const toastGroup = within(region).getByRole("group");
+      expect(toastGroup).toHaveTextContent(/Bridge down/);
 
-      await user.click(within(statusToast).getByRole("button", { name: "Close" }));
+      await user.click(within(toastGroup).getByRole("button", { name: "Close" }));
       expect(hidePopoverSpy).toHaveBeenCalledTimes(1);
     } finally {
       delete (document as Document & { ariaNotify?: unknown }).ariaNotify;

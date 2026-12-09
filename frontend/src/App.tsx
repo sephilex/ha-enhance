@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, type ComponentType } from "react";
+import { useEffect, useMemo, useState, type ComponentType } from "react";
 import { ConnectionBanner } from "./components/ConnectionBanner";
 import { MainCanvasSlot, type ViewportSlotProps } from "./components/MainCanvasSlot";
 import { ModalHost } from "./components/ModalHost";
@@ -63,18 +63,12 @@ export default function App({
   optimisticTimeouts,
   locale,
 }: AppProps) {
-  const initialTimeoutsRef = useRef(optimisticTimeouts);
-  const initialLocaleRef = useRef(locale);
-  initialTimeoutsRef.current = optimisticTimeouts;
-  initialLocaleRef.current = locale;
+  // Timeout policy is captured once at mount so inline object literals do not rebuild the store or drop WS.
+  const [initialOptions] = useState(() => ({ optimisticTimeouts, locale }));
 
   const store = useMemo(
-    () =>
-      createDashboardStore(haClient, configLoader, {
-        optimisticTimeouts: initialTimeoutsRef.current,
-        locale: initialLocaleRef.current,
-      }),
-    [haClient, configLoader],
+    () => createDashboardStore(haClient, configLoader, initialOptions),
+    [haClient, configLoader, initialOptions],
   );
 
   useEffect(() => {
