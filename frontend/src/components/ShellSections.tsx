@@ -9,7 +9,7 @@ import type {
   SummaryWidget,
 } from "../schema/dashboardConfig";
 import { useDashboardStore } from "../state/DashboardContext";
-import { FloorEnvironmentSummary } from "./FloorEnvironmentSummary";
+import { FloorEnvironmentSummary, hasVisibleFloorEnvironment } from "./FloorEnvironmentSummary";
 import { LightSummaryControls } from "./LightSummaryControls";
 import topBarStyles from "./PortraitTopBar.module.css";
 import { QuickControlTiles } from "./QuickControlTiles";
@@ -167,7 +167,7 @@ export function SummarySlot({ extra }: SummarySlotProps) {
 
   const { activeFloor } = resolveActiveFloorState(config, activeFloorId);
   const widgets = config?.summaryWidgets ?? [];
-  const hasEnvironment = Boolean(activeFloor?.environment);
+  const hasEnvironment = hasVisibleFloorEnvironment(activeFloor?.environment, entities);
   if (widgets.length === 0 && !hasEnvironment && !extra) {
     return null;
   }

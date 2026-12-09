@@ -52,17 +52,20 @@ export function QuickControlTiles() {
   const diagMessages = getDiagnosticsMessages(locale);
   const [triggeredTiles, setTriggeredTiles] = useState<Record<string, boolean>>({});
   const timersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const triggerSeqRef = useRef<Map<string, number>>(new Map());
   const mountedRef = useRef(true);
 
   useEffect(() => {
     mountedRef.current = true;
     const timers = timersRef.current;
+    const seqs = triggerSeqRef.current;
     return () => {
       mountedRef.current = false;
       for (const timerId of timers.values()) {
         clearTimeout(timerId);
       }
       timers.clear();
+      seqs.clear();
     };
   }, []);
 
@@ -72,38 +75,56 @@ export function QuickControlTiles() {
     return null;
   }
 
-  const handleTriggerTile = async (tile: QuickTileConfig & { kind: "script" | "scene" }) => {
-    const result = (await callEntityService(tile.entityId, {
+  const clearTriggeredState = (tileKey: string) => {
+    setTriggeredTiles((prev) => {
+      if (!prev[tileKey]) {
+        return prev;
+      }
+      const next = { ...prev };
+      delete next[tileKey];
+      return next;
+    });
+  };
+
+  const handleTriggerTile = async (
+    floorId: string,
+    tile: QuickTileConfig & { kind: "script" | "scene" },
+  ) => {
+    const tileKey = `${floorId}:${tile.id}`;
+    const seq = (triggerSeqRef.current.get(tileKey) ?? 0) + 1;
+    triggerSeqRef.current.set(tileKey, seq);
+
+    const existingTimer = timersRef.current.get(tileKey);
+    if (existingTimer !== undefined) {
+      clearTimeout(existingTimer);
+      timersRef.current.delete(tileKey);
+    }
+    clearTriggeredState(tileKey);
+
+    const ok = await callEntityService(tile.entityId, {
       domain: tile.kind,
       service: "turn_on",
       target: { entity_id: tile.entityId },
-    })) as unknown as boolean | undefined;
+    });
 
-    if (!mountedRef.current || result === false) {
+    if (!mountedRef.current || triggerSeqRef.current.get(tileKey) !== seq) {
       return;
     }
 
-    const existingTimer = timersRef.current.get(tile.id);
-    if (existingTimer !== undefined) {
-      clearTimeout(existingTimer);
+    if (!ok) {
+      clearTriggeredState(tileKey);
+      return;
     }
 
-    setTriggeredTiles((prev) => ({ ...prev, [tile.id]: true }));
+    setTriggeredTiles((prev) => ({ ...prev, [tileKey]: true }));
     const nextTimer = setTimeout(() => {
-      timersRef.current.delete(tile.id);
-      if (!mountedRef.current) {
+      timersRef.current.delete(tileKey);
+      if (!mountedRef.current || triggerSeqRef.current.get(tileKey) !== seq) {
         return;
       }
-      setTriggeredTiles((prev) => {
-        if (!prev[tile.id]) {
-          return prev;
-        }
-        const next = { ...prev };
-        delete next[tile.id];
-        return next;
-      });
+      clearTriggeredState(tileKey);
     }, TRIGGER_FEEDBACK_MS);
-    timersRef.current.set(tile.id, nextTimer);
+    timersRef.current.set(tileKey, nextTimer);
   };
 
   return (
@@ -167,7 +188,8 @@ export function QuickControlTiles() {
           }
 
           if (tile.kind === "script" || tile.kind === "scene") {
-            const isTriggered = Boolean(triggeredTiles[tile.id]);
+            const tileKey = `${activeFloor.id}:${tile.id}`;
+            const isTriggered = Boolean(triggeredTiles[tileKey]);
             const triggerTile = tile as QuickTileConfig & { kind: "script" | "scene" };
             return (
               <li key={tile.id}>
@@ -180,7 +202,7 @@ export function QuickControlTiles() {
                   className={`${styles.tileButton} ${
                     isTriggered ? styles.tileButtonTriggered : ""
                   }`}
-                  onClick={() => void handleTriggerTile(triggerTile)}
+                  onClick={() => void handleTriggerTile(activeFloor.id, triggerTile)}
                 >
                   <span className={styles.tileLabel}>{tile.label}</span>
                   <span className={styles.tileMetaRow}>

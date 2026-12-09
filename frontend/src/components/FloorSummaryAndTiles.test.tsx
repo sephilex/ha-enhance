@@ -13,6 +13,7 @@ import { createDashboardStore } from "../state/createDashboardStore";
 import { ToastHost } from "./ToastHost";
 import { FloorEnvironmentSummary } from "./FloorEnvironmentSummary";
 import { QuickControlTiles } from "./QuickControlTiles";
+import { SummarySlot } from "./ShellSections";
 
 async function readFrontendText(relativeFromThisTest: string): Promise<string> {
   const fs = (await import(/* @vite-ignore */ ["node", "fs"].join(":"))) as {
@@ -485,6 +486,51 @@ describe("FloorEnvironmentSummary (#13)", () => {
       dispose();
     }
   });
+
+  it("renders neither Overview nor Environment headings when summaryWidgets is empty and environment is {} or only has non-occupancy binary_sensors", async () => {
+    const raw = makeBaseV1Config();
+    const floors = raw.floors as Array<Record<string, unknown>>;
+    floors[0].environment = {};
+    floors[1].environment = {
+      occupancyEntityIds: ["binary_sensor.test_front_door"],
+    };
+
+    const states = makeTestStates();
+    states["binary_sensor.test_front_door"] = {
+      entity_id: "binary_sensor.test_front_door",
+      state: "on",
+      attributes: { friendly_name: "Front Door", device_class: "door" },
+    };
+
+    const haClient = new FakeHaClient(states);
+    const store = createDashboardStore(haClient, makeConfigLoader(raw));
+    const dispose = await store.getState().initialize();
+
+    try {
+      render(
+        <DashboardProvider store={store} haClient={haClient}>
+          <SummarySlot />
+        </DashboardProvider>,
+      );
+
+      // Floor 0 has environment: {} and no summaryWidgets -> renders nothing
+      expect(screen.queryByRole("heading", { name: "Overview" })).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("heading", { name: /Environment/i }),
+      ).not.toBeInTheDocument();
+
+      // Floor 1 has only non-occupancy binary_sensor (device_class: "door") -> renders nothing
+      act(() => {
+        store.getState().setActiveFloor("upper");
+      });
+      expect(screen.queryByRole("heading", { name: "Overview" })).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("heading", { name: /Environment/i }),
+      ).not.toBeInTheDocument();
+    } finally {
+      dispose();
+    }
+  });
 });
 
 describe("QuickControlTiles (#13)", () => {
@@ -685,6 +731,84 @@ describe("QuickControlTiles (#13)", () => {
         entityId: "cover.test_living_blinds",
         mode: "control",
       });
+    } finally {
+      dispose();
+    }
+  });
+
+  it("prevents stale rapid-click 'Triggered' feedback when latest click rejects and isolates triggered state across floors sharing tile.id", async () => {
+    vi.useFakeTimers();
+    const raw = makeBaseV1Config();
+    const floors = raw.floors as Array<Record<string, unknown>>;
+    (floors[1].quickTiles as Array<Record<string, unknown>>).push({
+      id: "tile-scene",
+      entityId: "scene.test_upper_evening",
+      label: "Upper Evening",
+      kind: "scene",
+    });
+
+    const states = makeTestStates();
+    states["scene.test_upper_evening"] = {
+      entity_id: "scene.test_upper_evening",
+      state: "scening",
+      attributes: { friendly_name: "Upper Evening" },
+    };
+
+    const haClient = new FakeHaClient(states);
+    haClient.setDeferredServiceCalls(true);
+    const store = createDashboardStore(haClient, makeConfigLoader(raw));
+    const dispose = await store.getState().initialize();
+
+    try {
+      render(
+        <DashboardProvider store={store} haClient={haClient}>
+          <QuickControlTiles />
+        </DashboardProvider>,
+      );
+
+      // (a) Rapid double-click race: click 2 rejects, then click 1 resolves -> "Triggered" must NOT appear
+      const sceneBtn = screen.getByRole("button", { name: /Movie Night/i });
+      act(() => {
+        sceneBtn.click();
+        sceneBtn.click();
+      });
+
+      const pending = haClient.getPendingServiceCalls();
+      expect(pending).toHaveLength(2);
+
+      await act(async () => {
+        pending[1]?.reject(new Error("Latest failed"));
+        await Promise.resolve();
+      });
+      await act(async () => {
+        pending[0]?.resolve();
+        await Promise.resolve();
+      });
+
+      expect(sceneBtn).not.toHaveAttribute("data-triggered", "true");
+      expect(within(sceneBtn).queryByText("Triggered")).not.toBeInTheDocument();
+
+      // (b) Cross-floor tile.id isolation: trigger ground tile-scene ("Movie Night"), then switch to upper with same tile.id ("Upper Evening")
+      const scriptBtn = screen.getByRole("button", { name: /Goodnight Routine/i });
+      // Also test with tile-scene directly: click Movie Night and resolve
+      act(() => {
+        sceneBtn.click();
+      });
+      await act(async () => {
+        haClient.getPendingServiceCalls()[0]?.resolve();
+        await Promise.resolve();
+      });
+      expect(sceneBtn).toHaveAttribute("data-triggered", "true");
+      expect(within(sceneBtn).getByText("Triggered")).toBeInTheDocument();
+      expect(scriptBtn).not.toHaveAttribute("data-triggered", "true");
+
+      // Switch to upper floor where tile-scene is "Upper Evening" -> must NOT inherit "Triggered"
+      act(() => {
+        store.getState().setActiveFloor("upper");
+      });
+      const upperSceneBtn = screen.getByRole("button", { name: /Upper Evening/i });
+      expect(upperSceneBtn).not.toHaveAttribute("data-triggered", "true");
+      expect(within(upperSceneBtn).queryByText("Triggered")).not.toBeInTheDocument();
     } finally {
       dispose();
     }

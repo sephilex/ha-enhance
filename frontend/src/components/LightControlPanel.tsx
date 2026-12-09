@@ -117,15 +117,15 @@ function useThrottledSlider(params: {
       return;
     }
     if (wasPending && !isPending) {
-      pendingTrailingValueRef.current = null;
-      clearTrailingTimer();
-      setDraft(null);
+      if (pendingTrailingValueRef.current === null) {
+        setDraft(null);
+      }
       return;
     }
     if (pendingTrailingValueRef.current === null) {
       setDraft(null);
     }
-  }, [isDragging, confirmedValue, isPending, clearTrailingTimer]);
+  }, [isDragging, confirmedValue, isPending]);
 
   const handlePointerDown = useCallback(() => {
     isDraggingRef.current = true;

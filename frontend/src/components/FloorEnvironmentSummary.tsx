@@ -1,8 +1,35 @@
 import type { HaEntityState } from "../contracts";
+import type { FloorEnvironment } from "../schema/dashboardConfig";
 import { useDashboardStore } from "../state/DashboardContext";
 import { isGenericOccupancyEntity, isOccupancyActive } from "../state/entityHelpers";
 import { resolveActiveFloorState } from "./ShellSections";
 import styles from "./SummaryTiles.module.css";
+
+/**
+ * Determine whether a floor environment block has at least one configured metric
+ * or generic binary_sensor occupancy/motion/presence badge to display.
+ */
+export function hasVisibleFloorEnvironment(
+  env: FloorEnvironment | undefined,
+  entities: Record<string, HaEntityState>,
+): boolean {
+  if (!env) {
+    return false;
+  }
+  const hasMetric = Boolean(
+    env.temperatureEntityId ||
+      env.humidityEntityId ||
+      env.weatherEntityId ||
+      env.powerEntityId ||
+      env.energyEntityId,
+  );
+  if (hasMetric) {
+    return true;
+  }
+  return (env.occupancyEntityIds ?? []).some((entityId) =>
+    isGenericOccupancyEntity(entityId, entities[entityId]),
+  );
+}
 
 const WEATHER_CONDITION_LABELS: Record<string, string> = {
   "clear-night": "Clear Night",
@@ -85,21 +112,17 @@ export function FloorEnvironmentSummary() {
 
   const { activeFloor } = resolveActiveFloorState(config, activeFloorId);
   const env = activeFloor?.environment;
-  if (!activeFloor || !env) {
+  if (!activeFloor || !env || !hasVisibleFloorEnvironment(env, entities)) {
     return null;
   }
 
-  const hasAnyMetric = Boolean(
+  const hasScalarMetric = Boolean(
     env.temperatureEntityId ||
       env.humidityEntityId ||
       env.weatherEntityId ||
       env.powerEntityId ||
-      env.energyEntityId ||
-      (env.occupancyEntityIds && env.occupancyEntityIds.length > 0),
+      env.energyEntityId,
   );
-  if (!hasAnyMetric) {
-    return null;
-  }
 
   const tempEntity = env.temperatureEntityId ? entities[env.temperatureEntityId] : undefined;
   const humidityEntity = env.humidityEntityId ? entities[env.humidityEntityId] : undefined;
@@ -127,49 +150,51 @@ export function FloorEnvironmentSummary() {
       aria-label={`${activeFloor.name} Environment`}
     >
       <h3 className={styles.sectionHeading}>{activeFloor.name} Environment</h3>
-      <dl className={styles.metricsGrid}>
-        {env.temperatureEntityId && (
-          <div className={styles.metricCard}>
-            <dt className={styles.metricLabel}>Temperature</dt>
-            <dd className={styles.metricValue}>
-              {formatNumericSensor(tempEntity, "°C", false)}
-            </dd>
-          </div>
-        )}
-        {env.humidityEntityId && (
-          <div className={styles.metricCard}>
-            <dt className={styles.metricLabel}>Humidity</dt>
-            <dd className={styles.metricValue}>
-              {formatNumericSensor(humidityEntity, "%", false)}
-            </dd>
-          </div>
-        )}
-        {env.powerEntityId && (
-          <div className={styles.metricCard}>
-            <dt className={styles.metricLabel}>Power</dt>
-            <dd className={styles.metricValue}>
-              {formatNumericSensor(powerEntity, "W", true)}
-            </dd>
-          </div>
-        )}
-        {env.energyEntityId && (
-          <div className={styles.metricCard}>
-            <dt className={styles.metricLabel}>Energy</dt>
-            <dd className={styles.metricValue}>
-              {formatNumericSensor(energyEntity, "kWh", true)}
-            </dd>
-          </div>
-        )}
-        {env.weatherEntityId && (
-          <div className={`${styles.metricCard} ${styles.metricCardWide}`}>
-            <dt className={styles.metricLabel}>Weather</dt>
-            <dd className={`${styles.metricValue} ${styles.weatherRow}`}>
-              <span>{weatherUsable ? formatWeatherCondition(weatherEntity.state) : "—"}</span>
-              {weatherTemp && <span className={styles.weatherTemp}>{weatherTemp}</span>}
-            </dd>
-          </div>
-        )}
-      </dl>
+      {hasScalarMetric && (
+        <dl className={styles.metricsGrid}>
+          {env.temperatureEntityId && (
+            <div className={styles.metricCard}>
+              <dt className={styles.metricLabel}>Temperature</dt>
+              <dd className={styles.metricValue}>
+                {formatNumericSensor(tempEntity, "°C", false)}
+              </dd>
+            </div>
+          )}
+          {env.humidityEntityId && (
+            <div className={styles.metricCard}>
+              <dt className={styles.metricLabel}>Humidity</dt>
+              <dd className={styles.metricValue}>
+                {formatNumericSensor(humidityEntity, "%", false)}
+              </dd>
+            </div>
+          )}
+          {env.powerEntityId && (
+            <div className={styles.metricCard}>
+              <dt className={styles.metricLabel}>Power</dt>
+              <dd className={styles.metricValue}>
+                {formatNumericSensor(powerEntity, "W", true)}
+              </dd>
+            </div>
+          )}
+          {env.energyEntityId && (
+            <div className={styles.metricCard}>
+              <dt className={styles.metricLabel}>Energy</dt>
+              <dd className={styles.metricValue}>
+                {formatNumericSensor(energyEntity, "kWh", true)}
+              </dd>
+            </div>
+          )}
+          {env.weatherEntityId && (
+            <div className={`${styles.metricCard} ${styles.metricCardWide}`}>
+              <dt className={styles.metricLabel}>Weather</dt>
+              <dd className={`${styles.metricValue} ${styles.weatherRow}`}>
+                <span>{weatherUsable ? formatWeatherCondition(weatherEntity.state) : "—"}</span>
+                {weatherTemp && <span className={styles.weatherTemp}>{weatherTemp}</span>}
+              </dd>
+            </div>
+          )}
+        </dl>
+      )}
 
       {occupancySensors.length > 0 && (
         <ul className={styles.occupancyList} aria-label="Floor Occupancy">

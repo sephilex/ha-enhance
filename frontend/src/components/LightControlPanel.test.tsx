@@ -58,7 +58,7 @@ describe("LightControlPanel (#11)", () => {
   });
 
   it("adapts controls to supported_color_modes (hiding brightness for onoff, hiding CCT unless color_temp)", async () => {
-    const { store } = createLightsTestSetup({
+    const { store, haClient } = createLightsTestSetup({
       configOverrides: {
         entities: [
           ...DEMO_DASHBOARD_CONFIG.entities,
@@ -123,7 +123,6 @@ describe("LightControlPanel (#11)", () => {
     });
 
     const cleanup = await store.getState().initialize();
-    const { haClient } = createLightsTestSetup();
     try {
       const { rerender } = render(
         <DashboardProvider store={store} haClient={haClient}>
@@ -371,6 +370,91 @@ describe("LightControlPanel (#11)", () => {
       expect(screen.getByRole("alert")).toHaveTextContent(
         "Living Ceiling did not confirm within 3s; reverted to confirmed state.",
       );
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("preserves queued trailing slider update on non-pointer/keyboard input when leading call confirms before throttle window expires", async () => {
+    vi.useFakeTimers();
+    const { store, haClient } = createLightsTestSetup({
+      autoApply: false,
+      deferred: true,
+      initialStates: {
+        "light.demo_living_ceiling": {
+          entity_id: "light.demo_living_ceiling",
+          state: "on",
+          attributes: {
+            friendly_name: "Living Ceiling",
+            supported_color_modes: ["brightness"],
+            brightness: 215,
+          },
+          last_updated: "2026-12-09T10:00:00.000Z",
+        },
+      },
+    });
+
+    const cleanup = await store.getState().initialize();
+    try {
+      render(
+        <DashboardProvider store={store} haClient={haClient}>
+          <LightControlPanel entityId="light.demo_living_ceiling" />
+        </DashboardProvider>,
+      );
+
+      const brightnessSlider = screen.getByRole("slider", { name: /Brightness/i });
+
+      // t=0: non-pointer change to 100 fires leading call
+      fireEvent.change(brightnessSlider, { target: { value: "100" } });
+      expect(haClient.getServiceCalls()).toEqual([
+        {
+          domain: "light",
+          service: "turn_on",
+          serviceData: { brightness: 100 },
+          target: { entity_id: "light.demo_living_ceiling" },
+        },
+      ]);
+
+      // t=30ms: non-pointer change to 140 queues trailing update
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30);
+      });
+      fireEvent.change(brightnessSlider, { target: { value: "140" } });
+      expect(brightnessSlider).toHaveValue("140");
+      expect(haClient.getServiceCalls()).toHaveLength(1);
+
+      // t=50ms: leading call (100) confirms while 140 is still queued for t=120ms
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20);
+      });
+      await act(async () => {
+        haClient.getPendingServiceCalls()[0]?.resolve();
+        haClient.setEntityState("light.demo_living_ceiling", {
+          entity_id: "light.demo_living_ceiling",
+          state: "on",
+          attributes: {
+            friendly_name: "Living Ceiling",
+            supported_color_modes: ["brightness"],
+            brightness: 100,
+          },
+          last_updated: "2026-12-09T10:00:01.000Z",
+        });
+      });
+
+      // Draft remains 140 while trailing timer is still pending
+      expect(brightnessSlider).toHaveValue("140");
+
+      // t=120ms: trailing update { brightness: 140 } must still dispatch
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(70);
+      });
+      expect(haClient.getServiceCalls()).toHaveLength(2);
+      expect(haClient.getServiceCalls()[1]).toEqual({
+        domain: "light",
+        service: "turn_on",
+        serviceData: { brightness: 140 },
+        target: { entity_id: "light.demo_living_ceiling" },
+      });
     } finally {
       cleanup();
     }
