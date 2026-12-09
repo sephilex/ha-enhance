@@ -2,15 +2,20 @@ import { useEffect, useMemo, type ComponentType } from "react";
 import { MainCanvasSlot, type ViewportSlotProps } from "./components/MainCanvasSlot";
 import { ModalHost } from "./components/ModalHost";
 import { Sidebar } from "./components/Sidebar";
+import { ToastHost } from "./components/ToastHost";
 import type { ConfigLoader, HaClientAdapter } from "./contracts";
+import type { Locale } from "./i18n/messages";
 import { DashboardProvider, useDashboardStore } from "./state/DashboardContext";
 import { createDashboardStore } from "./state/createDashboardStore";
+import type { OptimisticTimeoutPolicy } from "./state/optimisticEngine";
 import styles from "./App.module.css";
 
 export interface AppProps {
   haClient: HaClientAdapter;
   configLoader: ConfigLoader;
   viewport?: ComponentType<ViewportSlotProps>;
+  optimisticTimeouts?: OptimisticTimeoutPolicy;
+  locale?: Locale;
 }
 
 function DashboardShell({ viewport }: { viewport?: ComponentType<ViewportSlotProps> }) {
@@ -39,6 +44,7 @@ function DashboardShell({ viewport }: { viewport?: ComponentType<ViewportSlotPro
       <Sidebar />
       <MainCanvasSlot viewport={viewport} />
       <ModalHost />
+      <ToastHost />
       {error && (
         <div role="alert" className={styles.errorBanner}>
           {error}
@@ -48,10 +54,20 @@ function DashboardShell({ viewport }: { viewport?: ComponentType<ViewportSlotPro
   );
 }
 
-export default function App({ haClient, configLoader, viewport }: AppProps) {
+export default function App({
+  haClient,
+  configLoader,
+  viewport,
+  optimisticTimeouts,
+  locale,
+}: AppProps) {
   const store = useMemo(
-    () => createDashboardStore(haClient, configLoader),
-    [haClient, configLoader],
+    () =>
+      createDashboardStore(haClient, configLoader, {
+        optimisticTimeouts,
+        locale,
+      }),
+    [haClient, configLoader, optimisticTimeouts, locale],
   );
 
   useEffect(() => {
