@@ -1078,4 +1078,114 @@ describe("Floorplan2DViewport — Local pinch-zoom, bounded pan & tap disambigua
     expect(transformLayer).toHaveAttribute("data-pan-x", "0");
     expect(transformLayer).toHaveAttribute("data-pan-y", "0");
   });
+
+  it("retries signed asset URL refresh on base/overlay img error with a strict per-asset retry cap", async () => {
+    let version = 1;
+    const resolveAssetUrl = vi.fn(async (relPath: string) => {
+      return `/api/ha_enhance/assets/${relPath}?authSig=v${version}`;
+    });
+    const config: DashboardConfig = {
+      schemaVersion: 1,
+      dashboard: { title: "Signed Retry Test", defaultFloorId: "hall" },
+      floors: [
+        {
+          id: "hall",
+          name: "Main Hall",
+          order: 0,
+          v2d: {
+            baseImage: "floors/hall.png",
+            sourceWidth: 1600,
+            sourceHeight: 1000,
+            overlays: [
+              {
+                id: "ov-lamp",
+                entityId: "light.test_hall_lamp",
+                image: "overlays/lamp.webp",
+                cropX: 0,
+                cropY: 0,
+                width: 200,
+                height: 200,
+                sourceWidth: 1600,
+                sourceHeight: 1000,
+              },
+            ],
+          },
+        },
+      ],
+      entities: [
+        {
+          id: "pin-hall-lamp",
+          entityId: "light.test_hall_lamp",
+          floorId: "hall",
+          kind: "light",
+          label: "Hall Lamp",
+          views: { v2d: { x: 0.25, y: 0.25 } },
+        },
+      ],
+    };
+
+    const configLoader: ConfigLoader = {
+      async loadConfig() {
+        return config;
+      },
+      resolveAssetUrl,
+    };
+    const haClient = new FakeHaClient(
+      {
+        "light.test_hall_lamp": {
+          entity_id: "light.test_hall_lamp",
+          state: "on",
+          attributes: { brightness: 255 },
+        },
+      },
+      { initialStatus: "disconnected", autoApply: true },
+    );
+
+    render(<App haClient={haClient} configLoader={configLoader} />);
+
+    const baseImg = (await screen.findByRole("img", {
+      name: "Main Hall floorplan",
+    })) as HTMLImageElement;
+    const overlayImg = screen
+      .getByRole("main")
+      .querySelector('img[data-overlay-entity="light.test_hall_lamp"]') as HTMLImageElement;
+
+    expect(baseImg.getAttribute("src")).toContain("authSig=v1");
+    expect(overlayImg.getAttribute("src")).toContain("authSig=v1");
+
+    const callsAfterInit = resolveAssetUrl.mock.calls.length;
+
+    // First image error triggers re-sign refresh -> updates to authSig=v2
+    version = 2;
+    await act(async () => {
+      fireEvent.error(baseImg);
+      await Promise.resolve();
+    });
+
+    await vi.waitFor(() => {
+      expect(baseImg.getAttribute("src")).toContain("authSig=v2");
+      expect(overlayImg.getAttribute("src")).toContain("authSig=v2");
+    });
+
+    // Repeated errors on a permanently missing overlay stop after bounded retries (no infinite loop)
+    version = 3;
+    for (let i = 0; i < 6; i += 1) {
+      await act(async () => {
+        fireEvent.error(overlayImg);
+        await Promise.resolve();
+      });
+    }
+
+    const callsAfterSpam = resolveAssetUrl.mock.calls.length;
+    // Initial (2 assets) + 1 base retry (2 assets) + at most 2 overlay retries (<= 4 calls)
+    expect(callsAfterSpam - callsAfterInit).toBeLessThanOrEqual(6);
+
+    // Further error after cap should trigger zero additional calls
+    const callsBeforeExtra = resolveAssetUrl.mock.calls.length;
+    await act(async () => {
+      fireEvent.error(overlayImg);
+      await Promise.resolve();
+    });
+    expect(resolveAssetUrl.mock.calls.length).toBe(callsBeforeExtra);
+  });
 });

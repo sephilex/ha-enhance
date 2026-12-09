@@ -1,6 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
+import {
+  ERR_CANNOT_CONNECT,
+  ERR_INVALID_AUTH,
+  ERR_INVALID_AUTH_CALLBACK,
+  type Auth,
+  type AuthData,
+  type getAuthOptions,
+} from "home-assistant-js-websocket";
 import type { CallServiceParams, ConnectionStatus, HaEntityState } from "../contracts";
 import {
+  HA_ENHANCE_OAUTH_STORAGE_KEY,
   LiveHaClient,
   type LiveHaConnection,
   type LiveHaConnectionEvent,
@@ -429,5 +438,331 @@ describe("LiveHaClient", () => {
 
     expect(harness.closeCalls).toBe(1);
     expect(client.getConnectionStatus()).toBe("disconnected");
+  });
+});
+
+function createMemoryStorage(initial?: Record<string, string>): Storage {
+  const map = new Map<string, string>(Object.entries(initial ?? {}));
+  return {
+    get length() {
+      return map.size;
+    },
+    clear() {
+      map.clear();
+    },
+    getItem(key) {
+      return map.get(key) ?? null;
+    },
+    key(index) {
+      return Array.from(map.keys())[index] ?? null;
+    },
+    removeItem(key) {
+      map.delete(key);
+    },
+    setItem(key, value) {
+      map.set(key, value);
+    },
+  };
+}
+
+function makeFakeOAuthAuth(overrides?: Partial<Auth> & { data?: AuthData }): Auth {
+  const data: AuthData = overrides?.data ?? {
+    hassUrl: "http://homeassistant.local:8123",
+    clientId: "http://homeassistant.local:8123/",
+    expires: Date.now() + 300_000,
+    refresh_token: "rt-initial-1",
+    access_token: "at-initial-1",
+    expires_in: 300,
+  };
+  return {
+    data,
+    get wsUrl() {
+      return `ws${data.hassUrl.slice(4)}/api/websocket`;
+    },
+    get accessToken() {
+      return data.access_token;
+    },
+    get expired() {
+      return Date.now() > data.expires;
+    },
+    refreshAccessToken:
+      overrides?.refreshAccessToken ??
+      vi.fn(async () => {
+        data.access_token = "at-refreshed-2";
+        data.expires = Date.now() + 300_000;
+      }),
+    revoke: overrides?.revoke ?? vi.fn(async () => undefined),
+  } as unknown as Auth;
+}
+
+describe("LiveHaClient OAuth2 mode", () => {
+  it("persists and reloads valid AuthData via localStorage, rejects corrupt entries, and guards SecurityError", async () => {
+    const validData: AuthData = {
+      hassUrl: "http://homeassistant.local:8123",
+      clientId: "http://homeassistant.local:8123/",
+      expires: Date.now() + 60_000,
+      refresh_token: "rt-saved-1",
+      access_token: "at-saved-1",
+      expires_in: 300,
+    };
+
+    const storage = createMemoryStorage({
+      [HA_ENHANCE_OAUTH_STORAGE_KEY]: JSON.stringify(validData),
+    });
+
+    const getAuthSpy = vi.fn(async (opts: getAuthOptions) => {
+      const loaded = await opts.loadTokens?.();
+      expect(loaded).toEqual(validData);
+      return makeFakeOAuthAuth({ data: loaded! });
+    });
+
+    const harness = createFakeConnection();
+    const client = new LiveHaClient<Auth, LiveHaConnection>({
+      hassUrl: "http://homeassistant.local:8123",
+      authMode: "oauth",
+      storage,
+      transport: {
+        createLongLivedTokenAuth: vi.fn(),
+        getAuth: getAuthSpy,
+        createConnection: vi.fn(async () => harness.conn),
+        subscribeEntities: () => () => undefined,
+        callService: async () => undefined,
+      },
+    });
+
+    const [t1, t2] = await Promise.all([client.getAccessToken(), client.getAccessToken()]);
+    expect(t1).toBe("at-saved-1");
+    expect(t2).toBe("at-saved-1");
+    expect(getAuthSpy).toHaveBeenCalledTimes(1);
+
+    // Corrupt JSON / missing fields must yield null from loadTokens
+    const corruptStorage = createMemoryStorage({
+      [HA_ENHANCE_OAUTH_STORAGE_KEY]: JSON.stringify({
+        hassUrl: "http://homeassistant.local:8123",
+        access_token: "only-access",
+        expires: Number.NaN,
+      }),
+    });
+    const getAuthCorruptSpy = vi.fn(async (opts: getAuthOptions) => {
+      const loaded = await opts.loadTokens?.();
+      expect(loaded).toBeNull();
+      opts.saveTokens?.(validData);
+      return makeFakeOAuthAuth({ data: validData });
+    });
+    const corruptClient = new LiveHaClient<Auth, LiveHaConnection>({
+      hassUrl: "http://homeassistant.local:8123",
+      authMode: "oauth",
+      storage: corruptStorage,
+      transport: {
+        createLongLivedTokenAuth: vi.fn(),
+        getAuth: getAuthCorruptSpy,
+        createConnection: vi.fn(async () => harness.conn),
+        subscribeEntities: () => () => undefined,
+        callService: async () => undefined,
+      },
+    });
+    await expect(corruptClient.getAccessToken()).resolves.toBe("at-saved-1");
+    expect(JSON.parse(corruptStorage.getItem(HA_ENHANCE_OAUTH_STORAGE_KEY)!)).toEqual(validData);
+
+    // Throwing Storage (SecurityError) must not crash loadTokens/saveTokens
+    const throwingStorage: Storage = {
+      length: 0,
+      clear: () => {
+        throw new DOMException("Blocked", "SecurityError");
+      },
+      getItem: () => {
+        throw new DOMException("Blocked", "SecurityError");
+      },
+      key: () => null,
+      removeItem: () => {
+        throw new DOMException("Blocked", "SecurityError");
+      },
+      setItem: () => {
+        throw new DOMException("Blocked", "SecurityError");
+      },
+    };
+    const throwingClient = new LiveHaClient<Auth, LiveHaConnection>({
+      hassUrl: "http://homeassistant.local:8123",
+      authMode: "oauth",
+      storage: throwingStorage,
+      transport: {
+        createLongLivedTokenAuth: vi.fn(),
+        getAuth: vi.fn(async (opts) => {
+          expect(await opts.loadTokens?.()).toBeNull();
+          opts.saveTokens?.(validData);
+          return makeFakeOAuthAuth({ data: validData });
+        }),
+        createConnection: vi.fn(async () => harness.conn),
+        subscribeEntities: () => () => undefined,
+        callService: async () => undefined,
+      },
+    });
+    await expect(throwingClient.getAccessToken()).resolves.toBe("at-saved-1");
+  });
+
+  it("strips auth_callback, code, and state in finally while preserving unrelated query params and hash", async () => {
+    const originalHref = window.location.href;
+    const replaceSpy = vi.spyOn(window.history, "replaceState");
+
+    window.history.replaceState(
+      null,
+      "",
+      "/ha-enhance/?floor=ground&auth_callback=1&code=abc123&state=xyz&view=2d#cam",
+    );
+
+    try {
+      const client = new LiveHaClient<Auth, LiveHaConnection>({
+        hassUrl: "http://homeassistant.local:8123",
+        authMode: "oauth",
+        storage: createMemoryStorage(),
+        transport: {
+          createLongLivedTokenAuth: vi.fn(),
+          getAuth: vi.fn(async () => {
+            throw ERR_INVALID_AUTH_CALLBACK;
+          }),
+          createConnection: vi.fn(),
+          subscribeEntities: () => () => undefined,
+          callService: async () => undefined,
+        },
+      });
+
+      await expect(client.getAccessToken()).rejects.toThrow(/callback/i);
+      expect(window.location.search).toBe("?floor=ground&view=2d");
+      expect(window.location.hash).toBe("#cam");
+      expect(replaceSpy).toHaveBeenCalled();
+    } finally {
+      window.history.replaceState(null, "", originalHref);
+      replaceSpy.mockRestore();
+    }
+  });
+
+  it("refreshes expired/forceRefresh tokens, deduplicates refresh, and clears tokens ONLY on ERR_INVALID_AUTH/ERR_INVALID_AUTH_CALLBACK", async () => {
+    const expiredData: AuthData = {
+      hassUrl: "http://homeassistant.local:8123",
+      clientId: "http://homeassistant.local:8123/",
+      expires: Date.now() - 5_000,
+      refresh_token: "rt-1",
+      access_token: "at-expired",
+      expires_in: 300,
+    };
+
+    const storage = createMemoryStorage({
+      [HA_ENHANCE_OAUTH_STORAGE_KEY]: JSON.stringify(expiredData),
+    });
+
+    const refreshSpy = vi.fn(async () => {
+      expiredData.access_token = "at-fresh-2";
+      expiredData.expires = Date.now() + 300_000;
+    });
+    const fakeAuth = makeFakeOAuthAuth({
+      data: expiredData,
+      refreshAccessToken: refreshSpy,
+    });
+
+    const harness = createFakeConnection();
+    const getAuthSpy = vi.fn(async () => fakeAuth);
+    const client = new LiveHaClient<Auth, LiveHaConnection>({
+      hassUrl: "http://homeassistant.local:8123",
+      authMode: "oauth",
+      storage,
+      transport: {
+        createLongLivedTokenAuth: vi.fn(),
+        getAuth: getAuthSpy,
+        createConnection: vi.fn(async () => harness.conn),
+        subscribeEntities: () => () => undefined,
+        callService: async () => undefined,
+      },
+    });
+
+    const [t1, t2] = await Promise.all([client.getAccessToken(), client.getAccessToken()]);
+    expect(t1).toBe("at-fresh-2");
+    expect(t2).toBe("at-fresh-2");
+    expect(refreshSpy).toHaveBeenCalledTimes(1);
+
+    // Transient error during forceRefresh MUST NOT clear stored tokens
+    refreshSpy.mockRejectedValueOnce(new Error("502 Bad Gateway"));
+    await expect(client.getAccessToken({ forceRefresh: true })).rejects.toThrow("502 Bad Gateway");
+    expect(storage.getItem(HA_ENHANCE_OAUTH_STORAGE_KEY)).not.toBeNull();
+
+    // Transient ERR_CANNOT_CONNECT during connect() MUST NOT clear stored tokens
+    const transientConnectClient = new LiveHaClient<Auth, LiveHaConnection>({
+      hassUrl: "http://homeassistant.local:8123",
+      authMode: "oauth",
+      storage,
+      transport: {
+        createLongLivedTokenAuth: vi.fn(),
+        getAuth: getAuthSpy,
+        createConnection: vi.fn(async () => {
+          throw ERR_CANNOT_CONNECT;
+        }),
+        subscribeEntities: () => () => undefined,
+        callService: async () => undefined,
+      },
+    });
+    await expect(transientConnectClient.connect()).rejects.toThrow(/Cannot connect/i);
+    expect(storage.getItem(HA_ENHANCE_OAUTH_STORAGE_KEY)).not.toBeNull();
+
+    // ERR_INVALID_AUTH during connect() MUST clear stored tokens
+    const invalidAuthClient = new LiveHaClient<Auth, LiveHaConnection>({
+      hassUrl: "http://homeassistant.local:8123",
+      authMode: "oauth",
+      storage,
+      transport: {
+        createLongLivedTokenAuth: vi.fn(),
+        getAuth: getAuthSpy,
+        createConnection: vi.fn(async () => {
+          throw ERR_INVALID_AUTH;
+        }),
+        subscribeEntities: () => () => undefined,
+        callService: async () => undefined,
+      },
+    });
+    await expect(invalidAuthClient.connect()).rejects.toThrow(/Invalid Home Assistant/i);
+    expect(storage.getItem(HA_ENHANCE_OAUTH_STORAGE_KEY)).toBeNull();
+  });
+
+  it("connects in oauth mode using getAuth without calling createLongLivedTokenAuth and preserves tokens on transient reconnect-error", async () => {
+    const storage = createMemoryStorage({
+      [HA_ENHANCE_OAUTH_STORAGE_KEY]: JSON.stringify({
+        hassUrl: "http://homeassistant.local:8123",
+        clientId: "http://homeassistant.local:8123/",
+        expires: Date.now() + 300_000,
+        refresh_token: "rt-1",
+        access_token: "at-1",
+        expires_in: 300,
+      }),
+    });
+    const fakeAuth = makeFakeOAuthAuth();
+    const harness = createFakeConnection();
+    const createLlatSpy = vi.fn();
+    const createConnSpy = vi.fn(async () => harness.conn);
+    const getAuthSpy = vi.fn(async () => fakeAuth);
+
+    const client = new LiveHaClient<Auth, LiveHaConnection>({
+      hassUrl: "http://homeassistant.local:8123",
+      authMode: "oauth",
+      storage,
+      transport: {
+        createLongLivedTokenAuth: createLlatSpy,
+        getAuth: getAuthSpy,
+        createConnection: createConnSpy,
+        subscribeEntities: () => () => undefined,
+        callService: async () => undefined,
+      },
+    });
+
+    await client.connect();
+    expect(createLlatSpy).not.toHaveBeenCalled();
+    expect(getAuthSpy).toHaveBeenCalledTimes(1);
+    expect(createConnSpy).toHaveBeenCalledWith({ auth: fakeAuth });
+    expect(client.getConnectionStatus()).toBe("connected");
+
+    // Transient reconnect-error must keep tokens
+    harness.emitEvent("reconnect-error", ERR_CANNOT_CONNECT);
+    expect(storage.getItem(HA_ENHANCE_OAUTH_STORAGE_KEY)).not.toBeNull();
+
+    // Invalid auth reconnect-error clears tokens
+    harness.emitEvent("reconnect-error", ERR_INVALID_AUTH);
+    expect(storage.getItem(HA_ENHANCE_OAUTH_STORAGE_KEY)).toBeNull();
   });
 });

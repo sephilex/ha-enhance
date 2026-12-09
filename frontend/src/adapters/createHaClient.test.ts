@@ -108,6 +108,46 @@ describe("resolveHaClientConfig", () => {
     ).toThrow(/VITE_HA_URL/i);
   });
 
+  it("allows oauth mode in both production (DEV: false) and dev without reading VITE_HA_TOKEN or VITE_HA_URL", () => {
+    expect(
+      resolveHaClientConfig(
+        {
+          DEV: false,
+          VITE_HA_MODE: "oauth",
+          VITE_HA_TOKEN: "",
+          VITE_HA_URL: "",
+        },
+        "https://ha.example.com/",
+      ),
+    ).toEqual({
+      mode: "oauth",
+      hassUrl: "https://ha.example.com",
+    });
+
+    expect(
+      resolveHaClientConfig(
+        {
+          DEV: true,
+          VITE_HA_MODE: "OAUTH",
+        },
+        "http://192.0.2.10:8123",
+      ),
+    ).toEqual({
+      mode: "oauth",
+      hassUrl: "http://192.0.2.10:8123",
+    });
+
+    expect(() =>
+      resolveHaClientConfig(
+        {
+          DEV: false,
+          VITE_HA_MODE: "oauth",
+        },
+        "ftp://invalid.example.com",
+      ),
+    ).toThrow(/http/i);
+  });
+
   it("uses direct VITE_HA_URL when VITE_HA_DEV_PROXY is false", () => {
     expect(
       resolveHaClientConfig(
@@ -156,6 +196,46 @@ describe("createAppHaClient", () => {
     expect(client).toBeInstanceOf(LiveHaClient);
     await client.connect();
     expect(authSpy).toHaveBeenCalledWith("http://localhost:5173", "dev-long-lived-token");
+    await client.disconnect();
+  });
+
+  it("returns LiveHaClient in oauth mode configured with runtimeOrigin and getAuth", async () => {
+    const fakeConn: LiveHaConnection = {
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      close: () => undefined,
+      sendMessagePromise: async () => {
+        throw new Error("not used");
+      },
+    };
+    const getAuthSpy = vi.fn(async () => ({
+      accessToken: "oauth-token",
+      expired: false,
+      refreshAccessToken: async () => undefined,
+    }));
+    const createLlatSpy = vi.fn();
+
+    const client = createAppHaClient({
+      env: {
+        DEV: false,
+        VITE_HA_MODE: "oauth",
+      },
+      runtimeOrigin: "https://ha.example.com:8123/",
+      liveTransport: {
+        createLongLivedTokenAuth: createLlatSpy,
+        getAuth: getAuthSpy,
+        createConnection: async () => fakeConn,
+        subscribeEntities: () => () => undefined,
+        callService: async () => undefined,
+      },
+    });
+
+    expect(client).toBeInstanceOf(LiveHaClient);
+    await client.connect();
+    expect(createLlatSpy).not.toHaveBeenCalled();
+    expect(getAuthSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ hassUrl: "https://ha.example.com:8123" }),
+    );
     await client.disconnect();
   });
 });
