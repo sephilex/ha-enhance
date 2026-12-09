@@ -39,6 +39,7 @@ import styles from "./Floorplan2DViewport.module.css";
 
 const ZOOM_STEP = 0.5;
 const DOUBLE_TAP_MAX_DRIFT_PX = 48;
+export const LONG_PRESS_DELAY_MS = 450;
 
 function isInteractiveTarget(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest("button, a, input, [role='button']") !== null;
@@ -111,6 +112,16 @@ export function Floorplan2DViewport({ activeFloorId }: ViewportSlotProps) {
   const suppressNextClickRef = useRef(false);
   const lastTapRef = useRef<{ time: number; x: number; y: number } | null>(null);
   const listenersAttachedRef = useRef(false);
+  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const longPressPointerIdRef = useRef<number | null>(null);
+
+  const cancelLongPress = useCallback(() => {
+    if (longPressTimerRef.current !== null) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    longPressPointerIdRef.current = null;
+  }, []);
 
   const updateTransform = useCallback(
     (updater: ViewportTransform | ((prev: ViewportTransform) => ViewportTransform)) => {
@@ -137,11 +148,13 @@ export function Floorplan2DViewport({ activeFloorId }: ViewportSlotProps) {
       }
       if (gestureStateRef.current.maxMoveDistance > DRAG_THRESHOLD_PX) {
         suppressNextClickRef.current = true;
+        cancelLongPress();
       }
 
       const floorV2d = activeFloorV2dRef.current;
 
       if (pointers.size >= 2) {
+        cancelLongPress();
         const entries = Array.from(pointers.entries());
         const [firstId, firstPrev] = entries[0];
         const [secondId, secondPrev] = entries[1];
@@ -187,7 +200,7 @@ export function Floorplan2DViewport({ activeFloorId }: ViewportSlotProps) {
 
       pointers.set(event.pointerId, nextPoint);
     },
-    [updateTransform],
+    [cancelLongPress, updateTransform],
   );
 
   const detachWindowListenersRef = useRef<() => void>(() => {});
@@ -201,6 +214,10 @@ export function Floorplan2DViewport({ activeFloorId }: ViewportSlotProps) {
 
       pointers.delete(event.pointerId);
       pointerOriginsRef.current.delete(event.pointerId);
+
+      if (event.pointerId === longPressPointerIdRef.current || pointers.size === 0) {
+        cancelLongPress();
+      }
 
       if (pointers.size === 0) {
         const gesture = gestureStateRef.current;
@@ -236,7 +253,7 @@ export function Floorplan2DViewport({ activeFloorId }: ViewportSlotProps) {
         detachWindowListenersRef.current();
       }
     },
-    [updateTransform],
+    [cancelLongPress, updateTransform],
   );
 
   const detachWindowListeners = useCallback(() => {
@@ -264,6 +281,7 @@ export function Floorplan2DViewport({ activeFloorId }: ViewportSlotProps) {
   }, [handleWindowPointerEnd, handleWindowPointerMove]);
 
   const clearPointerState = useCallback(() => {
+    cancelLongPress();
     activePointersRef.current.clear();
     pointerOriginsRef.current.clear();
     gestureStateRef.current = {
@@ -274,7 +292,7 @@ export function Floorplan2DViewport({ activeFloorId }: ViewportSlotProps) {
     suppressNextClickRef.current = false;
     lastTapRef.current = null;
     detachWindowListeners();
-  }, [detachWindowListeners]);
+  }, [cancelLongPress, detachWindowListeners]);
 
   useEffect(() => {
     clearPointerState();
@@ -323,6 +341,7 @@ export function Floorplan2DViewport({ activeFloorId }: ViewportSlotProps) {
     if (pointers.size >= 2) {
       gestureStateRef.current.hadMultiTouch = true;
       suppressNextClickRef.current = true;
+      cancelLongPress();
     }
 
     attachWindowListeners();
@@ -406,6 +425,69 @@ export function Floorplan2DViewport({ activeFloorId }: ViewportSlotProps) {
       return;
     }
     openEntityControl(entity.entityId);
+  };
+
+  const handleEntityPointerDown = (
+    event: ReactPointerEvent<HTMLButtonElement>,
+    entity: EntityBinding,
+    health: EntityHealthStatus,
+  ) => {
+    if (entity.kind !== "light" || health !== "ok") {
+      return;
+    }
+    if (event.pointerType === "mouse" && event.button !== 0) {
+      return;
+    }
+    if (activePointersRef.current.size > 0) {
+      cancelLongPress();
+      return;
+    }
+    cancelLongPress();
+    const pointerId = event.pointerId;
+    longPressPointerIdRef.current = pointerId;
+    longPressTimerRef.current = setTimeout(() => {
+      longPressTimerRef.current = null;
+      longPressPointerIdRef.current = null;
+      if (
+        activePointersRef.current.size === 1 &&
+        activePointersRef.current.has(pointerId) &&
+        !gestureStateRef.current.hadMultiTouch &&
+        gestureStateRef.current.maxMoveDistance <= DRAG_THRESHOLD_PX
+      ) {
+        suppressNextClickRef.current = true;
+        openEntityControl(entity.entityId);
+      }
+    }, LONG_PRESS_DELAY_MS);
+  };
+
+  const handleEntityContextMenu = (
+    event: ReactMouseEvent<HTMLButtonElement>,
+    entity: EntityBinding,
+    health: EntityHealthStatus,
+  ) => {
+    if (entity.kind !== "light" || health !== "ok") {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    cancelLongPress();
+    openEntityControl(entity.entityId);
+  };
+
+  const handleEntityKeyDown = (
+    event: ReactKeyboardEvent<HTMLButtonElement>,
+    entity: EntityBinding,
+    health: EntityHealthStatus,
+  ) => {
+    if (entity.kind !== "light" || health !== "ok") {
+      return;
+    }
+    if (event.key === "ContextMenu" || (event.key === "Enter" && event.shiftKey)) {
+      event.preventDefault();
+      event.stopPropagation();
+      cancelLongPress();
+      openEntityControl(entity.entityId);
+    }
   };
 
   return (
@@ -554,6 +636,9 @@ export function Floorplan2DViewport({ activeFloorId }: ViewportSlotProps) {
                     }`}
                     aria-pressed={isHealthy && isToggleEntity ? haState?.state === "on" : undefined}
                     aria-busy={isToggleEntity || isPending ? isPending : undefined}
+                    onPointerDown={(event) => handleEntityPointerDown(event, entity, health)}
+                    onContextMenu={(event) => handleEntityContextMenu(event, entity, health)}
+                    onKeyDown={(event) => handleEntityKeyDown(event, entity, health)}
                     onClick={() => handleEntityClick(entity, health)}
                   >
                     <span
