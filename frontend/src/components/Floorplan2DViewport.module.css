@@ -191,6 +191,33 @@
   color: #fde68a;
 }
 
+.pinButtonWarning {
+  border-color: rgba(245, 158, 11, 0.72);
+  background: rgba(58, 28, 10, 0.9);
+  color: #fde68a;
+}
+
+.pinDotWarning {
+  background: var(--color-status-danger);
+  box-shadow: 0 0 8px rgba(239, 68, 68, 0.75);
+}
+
+.pinWarningBadge {
+  padding: 0.1rem 0.42rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.18);
+  color: #fcd34d;
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+.pinWarningBadgeMissing {
+  border-color: rgba(239, 68, 68, 0.6);
+  background: rgba(239, 68, 68, 0.22);
+  color: #fecaca;
+}
+
 .emptyState {
   padding: 2rem;
   border-radius: var(--radius-lg);

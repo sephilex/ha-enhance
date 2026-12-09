@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useState, type ComponentType } from "react";
 import { ConnectionBanner } from "./components/ConnectionBanner";
+import { DiagnosticsBadge } from "./components/DiagnosticsBadge";
+import { DiagnosticsDrawer } from "./components/DiagnosticsDrawer";
 import type { ViewportSlotProps } from "./components/MainCanvasSlot";
 import { ModalHost } from "./components/ModalHost";
 import { ResponsiveShell } from "./components/ResponsiveShell";
+import { SchemaVersionBanner } from "./components/SchemaVersionBanner";
 import { ToastHost } from "./components/ToastHost";
 import type { ConfigLoader, HaClientAdapter } from "./contracts";
 import { DEFAULT_LOCALE, type Locale } from "./i18n/messages";
@@ -23,6 +26,8 @@ function DashboardShell({ viewport }: { viewport?: ComponentType<ViewportSlotPro
   const loading = useDashboardStore((s) => s.loading);
   const config = useDashboardStore((s) => s.config);
   const error = useDashboardStore((s) => s.error);
+  const schemaVersionWarning = useDashboardStore((s) => s.schemaVersionWarning);
+  const configDiagnostics = useDashboardStore((s) => s.configDiagnostics);
 
   if (loading && !config) {
     return (
@@ -33,9 +38,23 @@ function DashboardShell({ viewport }: { viewport?: ComponentType<ViewportSlotPro
   }
 
   if (!config) {
+    const hasDiagnostics = schemaVersionWarning !== null || configDiagnostics.length > 0;
     return (
       <main className={styles.stateScreen}>
-        <p role="alert">{error ?? "Unable to load dashboard configuration."}</p>
+        {hasDiagnostics ? (
+          <div className={styles.stateScreenDiagnostics}>
+            <SchemaVersionBanner />
+            <div className={styles.stateScreenActions}>
+              <DiagnosticsBadge />
+            </div>
+            <p role="alert" className={styles.fallbackAlert}>
+              {error ?? "Unable to load dashboard configuration."}
+            </p>
+            <DiagnosticsDrawer />
+          </div>
+        ) : (
+          <p role="alert">{error ?? "Unable to load dashboard configuration."}</p>
+        )}
       </main>
     );
   }
@@ -43,10 +62,13 @@ function DashboardShell({ viewport }: { viewport?: ComponentType<ViewportSlotPro
   return (
     <ResponsiveShell
       viewport={viewport}
+      topBanner={<SchemaVersionBanner />}
+      headerActions={<DiagnosticsBadge />}
       overlays={
         <>
           <ConnectionBanner />
           <ModalHost />
+          <DiagnosticsDrawer />
           <ToastHost />
           {error && (
             <div role="alert" className={styles.errorBanner}>

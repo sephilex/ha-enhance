@@ -9,6 +9,8 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import type { HaEntityState, ViewportSlotProps } from "../contracts";
+import { getEntityHealthStatus, type EntityHealthStatus } from "../diagnostics/missingEntities";
+import { formatPinWarningBadge, getDiagnosticsMessages } from "../i18n/messages";
 import type { EntityBinding, FloorV2dConfig } from "../schema/dashboardConfig";
 import { useDashboardStore } from "../state/DashboardContext";
 import { isEntityActiveState } from "../state/entityHelpers";
@@ -75,11 +77,16 @@ function formatPinState(entity: EntityBinding, haState: HaEntityState | undefine
 export function Floorplan2DViewport({ activeFloorId }: ViewportSlotProps) {
   const config = useDashboardStore((s) => s.config);
   const entities = useDashboardStore((s) => s.entities);
+  const confirmedEntities = useDashboardStore((s) => s.confirmedEntities);
+  const hasEntitySnapshot = useDashboardStore((s) => s.hasEntitySnapshot);
+  const locale = useDashboardStore((s) => s.locale);
   const pendingEntityIds = useDashboardStore((s) => s.pendingEntityIds);
   const assetUrls = useDashboardStore((s) => s.assetUrls);
   const toggleLight = useDashboardStore((s) => s.toggleLight);
   const toggleSwitch = useDashboardStore((s) => s.toggleSwitch);
   const openEntityControl = useDashboardStore((s) => s.openEntityControl);
+
+  const diagMessages = getDiagnosticsMessages(locale);
 
   const activeFloor = config?.floors.find((floor) => floor.id === activeFloorId) ?? null;
 
@@ -378,7 +385,11 @@ export function Floorplan2DViewport({ activeFloorId }: ViewportSlotProps) {
     (overlay) => entities[overlay.entityId]?.state === "on",
   );
 
-  const handleEntityClick = (entity: EntityBinding) => {
+  const handleEntityClick = (entity: EntityBinding, health: EntityHealthStatus) => {
+    if (health !== "ok") {
+      openEntityControl(entity.entityId);
+      return;
+    }
     if (entity.kind === "light" && entity.quickControl !== false) {
       void toggleLight(entity.entityId);
       return;
@@ -495,10 +506,29 @@ export function Floorplan2DViewport({ activeFloorId }: ViewportSlotProps) {
               if (!v2d) return null;
 
               const haState = entities[entity.entityId];
+              const health = getEntityHealthStatus(
+                entity.entityId,
+                confirmedEntities,
+                hasEntitySnapshot,
+              );
+              const isHealthy = health === "ok";
               const isToggleEntity = entity.kind === "light" || entity.kind === "switch";
-              const isActive = isEntityActiveState(entity.kind, haState?.state);
+              const isActive = isHealthy && isEntityActiveState(entity.kind, haState?.state);
               const isPending = Boolean(pendingEntityIds[entity.entityId]);
               const stateLabel = formatPinState(entity, haState);
+              const warningBadgeText =
+                health === "missing"
+                  ? diagMessages.pinWarningMissing
+                  : health === "unavailable"
+                    ? diagMessages.pinWarningUnavailable
+                    : null;
+              const warningTitle =
+                health === "ok"
+                  ? undefined
+                  : formatPinWarningBadge(
+                      { entityId: entity.entityId, label: entity.label, status: health },
+                      locale,
+                    );
 
               return (
                 <div
@@ -508,17 +538,33 @@ export function Floorplan2DViewport({ activeFloorId }: ViewportSlotProps) {
                 >
                   <button
                     type="button"
-                    className={`${styles.pinButton} ${isActive ? styles.pinButtonActive : ""}`}
+                    data-entity-health={health}
+                    title={warningTitle}
+                    className={`${styles.pinButton} ${isActive ? styles.pinButtonActive : ""} ${
+                      !isHealthy ? styles.pinButtonWarning : ""
+                    }`}
                     aria-pressed={isToggleEntity ? haState?.state === "on" : undefined}
                     aria-busy={isToggleEntity || isPending ? isPending : undefined}
-                    onClick={() => handleEntityClick(entity)}
+                    onClick={() => handleEntityClick(entity, health)}
                   >
                     <span
                       aria-hidden="true"
-                      className={`${styles.pinDot} ${isActive ? styles.pinDotActive : ""}`}
+                      className={`${styles.pinDot} ${isActive ? styles.pinDotActive : ""} ${
+                        !isHealthy ? styles.pinDotWarning : ""
+                      }`}
                     />
                     <span>{entity.label}</span>
-                    <span className={styles.pinStateTag}>{stateLabel}</span>
+                    {warningBadgeText ? (
+                      <span
+                        className={`${styles.pinWarningBadge} ${
+                          health === "missing" ? styles.pinWarningBadgeMissing : ""
+                        }`}
+                      >
+                        {warningBadgeText}
+                      </span>
+                    ) : (
+                      <span className={styles.pinStateTag}>{stateLabel}</span>
+                    )}
                   </button>
                 </div>
               );

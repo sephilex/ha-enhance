@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 import type { ConnectionStatus, HaEntityState } from "../contracts";
+import { getEntityHealthStatus } from "../diagnostics/missingEntities";
+import { getDiagnosticsMessages } from "../i18n/messages";
 import type {
   DashboardConfig,
   EntityBinding,
@@ -153,7 +155,11 @@ export interface SummarySlotProps {
 export function SummarySlot({ extra }: SummarySlotProps) {
   const config = useDashboardStore((s) => s.config);
   const entities = useDashboardStore((s) => s.entities);
+  const confirmedEntities = useDashboardStore((s) => s.confirmedEntities);
+  const hasEntitySnapshot = useDashboardStore((s) => s.hasEntitySnapshot);
+  const locale = useDashboardStore((s) => s.locale);
   const openEntityControl = useDashboardStore((s) => s.openEntityControl);
+  const diagMessages = getDiagnosticsMessages(locale);
 
   const widgets = config?.summaryWidgets ?? [];
   if (widgets.length === 0 && !extra) {
@@ -165,24 +171,45 @@ export function SummarySlot({ extra }: SummarySlotProps) {
       <h2 className={styles.sectionHeading}>Overview</h2>
       {widgets.length > 0 && (
         <ul className={styles.widgetList}>
-          {widgets.map((widget) => (
-            <li key={widget.id}>
-              <button
-                type="button"
-                className={styles.widgetButton}
-                onClick={() => openEntityControl(widget.entityId)}
-              >
-                <span>
-                  {widget.label}
-                  <span className="visually-hidden"> summary</span>
-                </span>
-                <span className={styles.widgetValue}>
-                  {" "}
-                  {formatSummaryValue(widget, entities[widget.entityId])}
-                </span>
-              </button>
-            </li>
-          ))}
+          {widgets.map((widget) => {
+            const health = getEntityHealthStatus(
+              widget.entityId,
+              confirmedEntities,
+              hasEntitySnapshot,
+            );
+            return (
+              <li key={widget.id}>
+                <button
+                  type="button"
+                  data-entity-health={health}
+                  className={styles.widgetButton}
+                  onClick={() => openEntityControl(widget.entityId)}
+                >
+                  <span>
+                    {widget.label}
+                    <span className="visually-hidden"> summary</span>
+                  </span>
+                  <span className={styles.widgetMeta}>
+                    {health !== "ok" && (
+                      <span
+                        className={`${styles.healthBadge} ${
+                          health === "missing" ? styles.healthBadgeMissing : ""
+                        }`}
+                      >
+                        {health === "missing"
+                          ? diagMessages.pinWarningMissing
+                          : diagMessages.pinWarningUnavailable}
+                      </span>
+                    )}
+                    <span className={styles.widgetValue}>
+                      {" "}
+                      {formatSummaryValue(widget, entities[widget.entityId])}
+                    </span>
+                  </span>
+                </button>
+              </li>
+            );
+          })}
         </ul>
       )}
       {extra}
@@ -201,10 +228,14 @@ export function QuickControlsSlot({ extra }: QuickControlsSlotProps) {
   const config = useDashboardStore((s) => s.config);
   const activeFloorId = useDashboardStore((s) => s.activeFloorId);
   const entities = useDashboardStore((s) => s.entities);
+  const confirmedEntities = useDashboardStore((s) => s.confirmedEntities);
+  const hasEntitySnapshot = useDashboardStore((s) => s.hasEntitySnapshot);
+  const locale = useDashboardStore((s) => s.locale);
   const pendingEntityIds = useDashboardStore((s) => s.pendingEntityIds);
   const toggleLight = useDashboardStore((s) => s.toggleLight);
   const toggleSwitch = useDashboardStore((s) => s.toggleSwitch);
   const openEntityControl = useDashboardStore((s) => s.openEntityControl);
+  const diagMessages = getDiagnosticsMessages(locale);
 
   const { activeFloor, floorEntities } = resolveActiveFloorState(config, activeFloorId);
   if (!activeFloor && !extra) {
@@ -219,13 +250,33 @@ export function QuickControlsSlot({ extra }: QuickControlsSlotProps) {
           <ul className={styles.deviceList}>
             {floorEntities.map((entity) => {
               const haState = entities[entity.entityId];
-              const isToggleable = entity.kind === "light" || entity.kind === "switch";
-              const isOn = haState?.state === "on";
+              const health = getEntityHealthStatus(
+                entity.entityId,
+                confirmedEntities,
+                hasEntitySnapshot,
+              );
+              const isHealthy = health === "ok";
+              const isToggleable =
+                isHealthy && (entity.kind === "light" || entity.kind === "switch");
+              const isOn = isHealthy && haState?.state === "on";
               const isPending = Boolean(pendingEntityIds[entity.entityId]);
 
               return (
-                <li key={entity.id} className={styles.deviceItem}>
-                  <span className={styles.deviceName}>{entity.label}</span>
+                <li key={entity.id} className={styles.deviceItem} data-entity-health={health}>
+                  <div className={styles.deviceMeta}>
+                    <span className={styles.deviceName}>{entity.label}</span>
+                    {!isHealthy && (
+                      <span
+                        className={`${styles.healthBadge} ${
+                          health === "missing" ? styles.healthBadgeMissing : ""
+                        }`}
+                      >
+                        {health === "missing"
+                          ? diagMessages.pinWarningMissing
+                          : diagMessages.pinWarningUnavailable}
+                      </span>
+                    )}
+                  </div>
                   <div className={styles.deviceActions}>
                     {isToggleable && (
                       <button

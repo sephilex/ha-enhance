@@ -156,6 +156,12 @@
   border-color: var(--color-border-strong);
 }
 
+.widgetMeta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
 .widgetValue {
   font-family: var(--font-mono);
   font-size: 0.8rem;
@@ -179,10 +185,34 @@
   background: rgba(16, 24, 38, 0.58);
 }
 
+.deviceMeta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
 .deviceName {
   min-width: 0;
   font-size: 0.88rem;
   color: var(--color-text-secondary);
+}
+
+.healthBadge {
+  align-self: flex-start;
+  padding: 0.1rem 0.42rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.16);
+  color: #fcd34d;
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+.healthBadgeMissing {
+  border-color: rgba(239, 68, 68, 0.6);
+  background: rgba(239, 68, 68, 0.2);
+  color: #fecaca;
 }
 
 .deviceActions {
