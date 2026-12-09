@@ -40,6 +40,7 @@ export function Sidebar() {
   const activeFloorId = useDashboardStore((s) => s.activeFloorId);
   const connectionStatus = useDashboardStore((s) => s.connectionStatus);
   const entities = useDashboardStore((s) => s.entities);
+  const pendingEntityIds = useDashboardStore((s) => s.pendingEntityIds);
   const setActiveFloor = useDashboardStore((s) => s.setActiveFloor);
   const toggleLight = useDashboardStore((s) => s.toggleLight);
   const openEntityControl = useDashboardStore((s) => s.openEntityControl);
@@ -82,7 +83,7 @@ export function Sidebar() {
                 >
                   <span>{floor.name}</span>
                   <span aria-hidden="true" className={styles.floorOrder}>
-                    0{index + 1}
+                    {String(index + 1).padStart(2, "0")}
                   </span>
                 </button>
               </li>
@@ -125,6 +126,7 @@ export function Sidebar() {
               const haState = entities[entity.entityId];
               const isLight = entity.kind === "light";
               const isOn = haState?.state === "on";
+              const isPending = Boolean(pendingEntityIds[entity.entityId]);
 
               return (
                 <li key={entity.id} className={styles.deviceItem}>
@@ -134,6 +136,8 @@ export function Sidebar() {
                       <button
                         type="button"
                         aria-pressed={isOn}
+                        aria-busy={isPending}
+                        disabled={isPending}
                         className={`${styles.actionButton} ${isOn ? styles.actionButtonPressed : ""}`}
                         onClick={() => void toggleLight(entity.entityId)}
                       >

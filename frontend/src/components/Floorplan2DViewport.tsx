@@ -1,7 +1,8 @@
 import type { CSSProperties } from "react";
-import type { HaEntityState } from "../contracts";
+import type { HaEntityState, ViewportSlotProps } from "../contracts";
 import type { EntityBinding, FloorOverlay } from "../schema/dashboardConfig";
 import { useDashboardStore } from "../state/DashboardContext";
+import { isEntityActiveState } from "../state/entityHelpers";
 import styles from "./Floorplan2DViewport.module.css";
 
 function formatPinState(entity: EntityBinding, haState: HaEntityState | undefined): string {
@@ -29,10 +30,10 @@ function getOverlayStyle(overlay: FloorOverlay): CSSProperties {
   };
 }
 
-export function Floorplan2DViewport() {
+export function Floorplan2DViewport({ activeFloorId }: ViewportSlotProps) {
   const config = useDashboardStore((s) => s.config);
-  const activeFloorId = useDashboardStore((s) => s.activeFloorId);
   const entities = useDashboardStore((s) => s.entities);
+  const pendingEntityIds = useDashboardStore((s) => s.pendingEntityIds);
   const assetUrls = useDashboardStore((s) => s.assetUrls);
   const toggleLight = useDashboardStore((s) => s.toggleLight);
   const openEntityControl = useDashboardStore((s) => s.openEntityControl);
@@ -103,11 +104,8 @@ export function Floorplan2DViewport() {
 
             const haState = entities[entity.entityId];
             const isLight = entity.kind === "light";
-            const isActive =
-              haState?.state === "on" ||
-              haState?.state === "open" ||
-              haState?.state === "cool" ||
-              haState?.state === "heat";
+            const isActive = isEntityActiveState(entity.kind, haState?.state);
+            const isPending = Boolean(pendingEntityIds[entity.entityId]);
             const stateLabel = formatPinState(entity, haState);
 
             return (
@@ -120,6 +118,8 @@ export function Floorplan2DViewport() {
                   type="button"
                   className={`${styles.pinButton} ${isActive ? styles.pinButtonActive : ""}`}
                   aria-pressed={isLight ? haState?.state === "on" : undefined}
+                  aria-busy={isLight ? isPending : undefined}
+                  disabled={isLight ? isPending : false}
                   onClick={() => handleEntityClick(entity)}
                 >
                   <span

@@ -114,4 +114,51 @@ describe("Safari 15.6 CSS compatibility gate", () => {
     expect(result.issues.some((i) => i.file === "nested.css" && i.line === 3)).toBe(true);
     expect(result.issues.some((i) => i.file === "nested.css" && i.line === 8)).toBe(true);
   });
+
+  it("rejects @property, light-dark(), container query units, media range syntax, and nested @media/@supports inside style rules", () => {
+    const css = [
+      "@property --glow { syntax: '<number>'; inherits: false; initial-value: 0; }",
+      ".card { color: light-dark(#111, #eee); width: 50cqw; height: 20cqh; margin: 2cqi 1cqb; }",
+      "@media (width >= 768px) { .card { padding: 2rem; } }",
+      "@media (400px <= height <= 900px) { .card { gap: 1rem; } }",
+      ".box {",
+      "  @media (min-width: 768px) {",
+      "    color: #fff;",
+      "  }",
+      "  @supports (display: grid) {",
+      "    display: grid;",
+      "  }",
+      "}",
+    ].join("\n");
+
+    const result = checkCssText(css, "hardened.css");
+    expect(result.ok).toBe(false);
+    expect(result.issues.some((i) => i.line === 1 && /@property/.test(i.message))).toBe(true);
+    expect(result.issues.some((i) => i.line === 2 && /light-dark/.test(i.message))).toBe(true);
+    expect(result.issues.some((i) => i.line === 2 && /cqw/.test(i.message))).toBe(true);
+    expect(result.issues.some((i) => i.line === 2 && /cqh/.test(i.message))).toBe(true);
+    expect(result.issues.some((i) => i.line === 2 && /cqi/.test(i.message))).toBe(true);
+    expect(result.issues.some((i) => i.line === 2 && /cqb/.test(i.message))).toBe(true);
+    expect(result.issues.some((i) => i.line === 3 && /range/i.test(i.message))).toBe(true);
+    expect(result.issues.some((i) => i.line === 4 && /range/i.test(i.message))).toBe(true);
+    expect(result.issues.some((i) => i.line === 6 && /nested/i.test(i.message))).toBe(true);
+    expect(result.issues.some((i) => i.line === 9 && /nested/i.test(i.message))).toBe(true);
+  });
+
+  it("allows child combinators (>), top-level @media/@supports, and class names containing cqw substrings", () => {
+    const css = `
+      .nav > .item { display: flex; }
+      .card-cqw-safe { width: 100%; }
+      @media (min-width: 768px) and (max-width: 1200px) {
+        .nav > .item { gap: 0.5rem; }
+      }
+      @supports (backdrop-filter: blur(8px)) {
+        .nav { backdrop-filter: blur(8px); }
+      }
+    `;
+
+    const result = checkCssText(css, "safe.css");
+    expect(result.ok).toBe(true);
+    expect(result.issues).toEqual([]);
+  });
 });

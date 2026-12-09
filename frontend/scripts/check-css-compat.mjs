@@ -4,16 +4,25 @@ import { fileURLToPath } from "node:url";
 
 const FORBIDDEN_PATTERNS = [
   {
-    regex: /(?<![a-zA-Z0-9_-])(oklch|oklab|lch|lab|color-mix)\s*\(/gi,
+    regex: /(?<![a-zA-Z0-9_-])(oklch|oklab|lch|lab|color-mix|light-dark)\s*\(/gi,
     describe: (match) => `Safari 15.6 incompatible CSS function '${match[1]}()'`,
   },
   {
-    regex: /(?<![a-zA-Z0-9_-])@(container|starting-style|scope)\b/gi,
+    regex: /(?<![a-zA-Z0-9_-])@(container|starting-style|scope|property)\b/gi,
     describe: (match) => `Safari 15.6 incompatible CSS at-rule '@${match[1]}'`,
   },
   {
     regex: /(?<![a-zA-Z0-9_-])(container-type|container-name)\s*:/gi,
     describe: (match) => `Safari 15.6 incompatible CSS property '${match[1]}'`,
+  },
+  {
+    regex: /(?<![a-zA-Z0-9_.-])(?:\d+(?:\.\d+)?|\.\d+)(cqw|cqh|cqi|cqb)\b/gi,
+    describe: (match) => `Safari 15.6 incompatible container query unit '${match[1]}'`,
+  },
+  {
+    regex:
+      /\(\s*(?:(?:[0-9.]+[a-z%]*\s*(?:<=|>=|<|>)\s*)?(?:width|height|device-width|device-height|aspect-ratio|resolution)\s*(?:<=|>=|<|>)\s*[^)]+|[^)]*\s*(?:<=|>=|<|>)\s*(?:width|height|device-width|device-height|aspect-ratio|resolution))\s*\)/gi,
+    describe: () => "Safari 15.6 incompatible media query range syntax",
   },
 ];
 
@@ -84,37 +93,47 @@ function maskCommentsAndStrings(css) {
   return out.join("");
 }
 
+function buildLineStarts(text) {
+  const starts = [0];
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] === "\n") {
+      starts.push(i + 1);
+    }
+  }
+  return starts;
+}
+
+function lineAtIndex(lineStarts, index) {
+  let low = 0;
+  let high = lineStarts.length - 1;
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    if (lineStarts[mid] <= index) {
+      low = mid + 1;
+    } else {
+      high = mid - 1;
+    }
+  }
+  return high + 1;
+}
+
 function findNestingIssues(maskedCss, filename) {
   const issues = [];
   const blockStack = [];
+  const lineStarts = buildLineStarts(maskedCss);
   let segmentStart = 0;
-  let line = 1;
-
-  const lineAtIndex = (index) => {
-    let count = 1;
-    for (let k = 0; k < index; k += 1) {
-      if (maskedCss[k] === "\n") {
-        count += 1;
-      }
-    }
-    return count;
-  };
 
   const firstNonWhitespaceLine = (from, to) => {
     for (let idx = from; idx < to; idx += 1) {
       if (!/\s/.test(maskedCss[idx])) {
-        return lineAtIndex(idx);
+        return lineAtIndex(lineStarts, idx);
       }
     }
-    return lineAtIndex(from);
+    return lineAtIndex(lineStarts, from);
   };
 
   for (let i = 0; i < maskedCss.length; i += 1) {
     const ch = maskedCss[i];
-    if (ch === "\n") {
-      line += 1;
-      continue;
-    }
 
     if (ch === ";") {
       segmentStart = i + 1;
@@ -141,7 +160,13 @@ function findNestingIssues(maskedCss, filename) {
           line: preludeLine,
           message: "Safari 15.6 incompatible unlowered CSS nesting ('&' selector)",
         });
-      } else if (blockKind === "style-rule" && enclosing === "style-rule") {
+      } else if (enclosing === "style-rule" && blockKind === "grouping-at-rule") {
+        issues.push({
+          file: filename,
+          line: preludeLine,
+          message: "Safari 15.6 incompatible nested '@media'/'@supports' rule inside style rule",
+        });
+      } else if (enclosing === "style-rule" && blockKind === "style-rule") {
         issues.push({
           file: filename,
           line: preludeLine,

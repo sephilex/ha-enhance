@@ -123,8 +123,13 @@
   cursor: pointer;
 }
 
-.controlButton:hover {
+.controlButton:hover:not(:disabled) {
   background: var(--color-surface-card-hover);
+}
+
+.controlButton:disabled {
+  opacity: 0.65;
+  cursor: progress;
 }
 
 .controlButtonActive {

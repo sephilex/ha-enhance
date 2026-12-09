@@ -65,7 +65,12 @@
           },
           "blendMode": {
             "type": "string",
-            "minLength": 1
+            "enum": [
+              "screen",
+              "lighten",
+              "plus-lighter",
+              "normal"
+            ]
           }
         },
         "required": [

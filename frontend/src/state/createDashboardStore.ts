@@ -7,6 +7,7 @@ import type {
   HaEntityState,
 } from "../contracts";
 import type { DashboardConfig, FloorConfig } from "../schema/dashboardConfig";
+import { resolveEntityKind } from "./entityHelpers";
 
 export type ModalMode = "control" | "camera";
 
@@ -145,8 +146,8 @@ export function createDashboardStore(
     openEntityControl(entityId: string, mode?: ModalMode) {
       const config = get().config;
       const binding = config?.entities.find((item) => item.entityId === entityId);
-      const resolvedMode: ModalMode =
-        mode ?? (binding?.kind === "camera" || entityId.startsWith("camera.") ? "camera" : "control");
+      const kind = resolveEntityKind(entityId, binding);
+      const resolvedMode: ModalMode = mode ?? (kind === "camera" ? "camera" : "control");
       set({
         activeModal: {
           entityId,

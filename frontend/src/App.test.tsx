@@ -2,20 +2,18 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import App from "./App";
+import type { ConfigLoader, ViewportSlotProps } from "./contracts";
 import { DemoConfigLoader, createDemoHaClient } from "./demo/demoConfigLoader";
 import { useDashboardStore } from "./state/DashboardContext";
 
-function Dummy3DViewport() {
-  const activeFloorId = useDashboardStore((s) => s.activeFloorId);
-  const setActiveFloor = useDashboardStore((s) => s.setActiveFloor);
-
+function Dummy3DViewport({ activeFloorId, onSelectFloor }: ViewportSlotProps) {
   return (
     <div data-testid="dummy-3d-viewport">
       <p>3D Viewport Active Floor: {activeFloorId}</p>
-      <button type="button" onClick={() => setActiveFloor("ground")}>
+      <button type="button" onClick={() => onSelectFloor("ground")}>
         3D Switch Ground
       </button>
-      <button type="button" onClick={() => setActiveFloor("upper")}>
+      <button type="button" onClick={() => onSelectFloor("upper")}>
         3D Switch Upper
       </button>
     </div>
@@ -177,10 +175,9 @@ describe("Walking skeleton dashboard E2E", () => {
     await user.click(closeBtn);
 
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect((dialog as HTMLDialogElement).returnValue).toBe("");
   });
 
-  it("supports Escape and Safari closedby backdrop fallback without dismissing on interior-to-exterior drag", async () => {
+  it("restores focus to invoking control on modal close and handles Escape and backdrop dismiss", async () => {
     const user = userEvent.setup();
     const configLoader = new DemoConfigLoader("/");
     const haClient = createDemoHaClient(configLoader);
@@ -189,16 +186,19 @@ describe("Walking skeleton dashboard E2E", () => {
 
     await screen.findByRole("heading", { level: 1, name: "HA Enhance Demo" });
     const main = screen.getByRole("main");
-    await user.click(within(main).getByRole("button", { name: /Living AC/i }));
+    const acTrigger = within(main).getByRole("button", { name: /Living AC/i });
+    await user.click(acTrigger);
 
     const dialog = screen.getByRole("dialog") as HTMLDialogElement;
     expect(dialog).toHaveAttribute("open");
 
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(acTrigger).toHaveFocus();
 
     // Re-open and test Safari backdrop click fallback
-    await user.click(within(main).getByRole("button", { name: /Living Blinds/i }));
+    const blindsTrigger = within(main).getByRole("button", { name: /Living Blinds/i });
+    await user.click(blindsTrigger);
     const reopenedDialog = screen.getByRole("dialog") as HTMLDialogElement;
     vi.spyOn(reopenedDialog, "getBoundingClientRect").mockReturnValue({
       left: 100,
@@ -217,13 +217,50 @@ describe("Walking skeleton dashboard E2E", () => {
     fireEvent.pointerUp(reopenedDialog, { clientX: 10, clientY: 10 });
     expect(screen.getByRole("dialog")).toHaveAttribute("open");
 
-    // Press and release outside dialog bounds MUST dismiss
+    // Press and release outside dialog bounds MUST dismiss and restore focus
     fireEvent.pointerDown(reopenedDialog, { clientX: 10, clientY: 10 });
     fireEvent.pointerUp(reopenedDialog, { clientX: 12, clientY: 12 });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(blindsTrigger).toHaveFocus();
   });
 
-  it("updates connection badge on disconnect/reconnect and surfaces deferred service call failure", async () => {
+  it("shows 'No snapshot available' when camera capabilities have an empty snapshotUrl", async () => {
+    const user = userEvent.setup();
+    const configLoader = new DemoConfigLoader("/");
+    const haClient = createDemoHaClient(configLoader);
+    haClient.setCameraCapabilities("camera.demo_front_porch", {
+      snapshotUrl: "",
+      streamTypes: ["snapshot"],
+    });
+
+    render(<App haClient={haClient} configLoader={configLoader} />);
+
+    await screen.findByRole("heading", { level: 1, name: "HA Enhance Demo" });
+    const main = screen.getByRole("main");
+    await user.click(within(main).getByRole("button", { name: /Front Porch/i }));
+
+    const dialog = screen.getByRole("dialog");
+    expect(await within(dialog).findByText("No snapshot available")).toBeInTheDocument();
+    expect(within(dialog).queryByText(/Loading camera capabilities/i)).not.toBeInTheDocument();
+  });
+
+  it("displays an alert when dashboard config loading fails", async () => {
+    const configLoader: ConfigLoader = {
+      async loadConfig() {
+        throw new Error("Config fetch failed");
+      },
+      resolveAssetUrl(rel) {
+        return rel;
+      },
+    };
+    const haClient = createDemoHaClient(new DemoConfigLoader("/"));
+
+    render(<App haClient={haClient} configLoader={configLoader} />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Config fetch failed");
+  });
+
+  it("marks pending light controls busy, updates connection badge, and leaves light state unflipped on service rejection", async () => {
     const user = userEvent.setup();
     const configLoader = new DemoConfigLoader("/");
     const haClient = createDemoHaClient(configLoader);
@@ -240,11 +277,21 @@ describe("Walking skeleton dashboard E2E", () => {
     expect(await screen.findByText("Connected")).toBeInTheDocument();
 
     const main = screen.getByRole("main");
-    await user.click(within(main).getByRole("button", { name: /Living Ceiling/i }));
+    const livingCeilingPin = within(main).getByRole("button", { name: /Living Ceiling/i });
+    expect(livingCeilingPin).toHaveAttribute("aria-pressed", "true");
+
+    await user.click(livingCeilingPin);
+
+    expect(livingCeilingPin).toBeDisabled();
+    expect(livingCeilingPin).toHaveAttribute("aria-busy", "true");
+    expect(livingCeilingPin).toHaveAttribute("aria-pressed", "true");
 
     expect(haClient.getPendingServiceCalls()).toHaveLength(1);
     haClient.getPendingServiceCalls()[0]?.reject(new Error("Bridge unreachable"));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Bridge unreachable");
+    expect(livingCeilingPin).not.toBeDisabled();
+    expect(livingCeilingPin).toHaveAttribute("aria-busy", "false");
+    expect(livingCeilingPin).toHaveAttribute("aria-pressed", "true");
   });
 });

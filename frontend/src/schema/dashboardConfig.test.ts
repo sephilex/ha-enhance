@@ -128,6 +128,96 @@ describe("DashboardConfigSchema v1", () => {
     };
     expect(DashboardConfigSchema.safeParse(bad).success).toBe(false);
   });
+
+  it("rejects unknown top-level and nested keys while keeping v3d open", () => {
+    const withUnknownTop = { ...makeValidConfig(), extraField: 123 };
+    expect(DashboardConfigSchema.safeParse(withUnknownTop).success).toBe(false);
+
+    const withUnknownNested = makeValidConfig();
+    (withUnknownNested.dashboard as Record<string, unknown>).unknownSetting = true;
+    expect(DashboardConfigSchema.safeParse(withUnknownNested).success).toBe(false);
+
+    const withUnknownEntityKey = makeValidConfig();
+    (withUnknownEntityKey.entities[0] as Record<string, unknown>).legacyAttr = "bad";
+    expect(DashboardConfigSchema.safeParse(withUnknownEntityKey).success).toBe(false);
+
+    const withOpenV3d = makeValidConfig();
+    withOpenV3d.floors[0].v3d = {
+      modelUrl: "demo/ground.glb",
+      futureShaderConfig: { exposure: 1.2 },
+    };
+    withOpenV3d.entities[0].views = {
+      ...withOpenV3d.entities[0].views,
+      v3d: { meshName: "CeilingLight_01", intensity: 2.5 },
+    };
+    expect(DashboardConfigSchema.safeParse(withOpenV3d).success).toBe(true);
+  });
+
+  it("rejects unsupported overlay blendMode values", () => {
+    const bad = makeValidConfig();
+    bad.floors[0].v2d.overlays![0] = {
+      ...bad.floors[0].v2d.overlays![0],
+      blendMode: "multiply" as never,
+    };
+    expect(DashboardConfigSchema.safeParse(bad).success).toBe(false);
+  });
+
+  it("enforces referential integrity across floors, entities, overlays, and summaryWidgets", () => {
+    // Dangling defaultFloorId
+    const badDefaultFloor = makeValidConfig();
+    badDefaultFloor.dashboard.defaultFloorId = "basement";
+    expect(DashboardConfigSchema.safeParse(badDefaultFloor).success).toBe(false);
+
+    // Duplicate floor id
+    const dupFloor = makeValidConfig();
+    dupFloor.floors.push({ ...dupFloor.floors[0], name: "Ground Copy", order: 1 });
+    expect(DashboardConfigSchema.safeParse(dupFloor).success).toBe(false);
+
+    // Duplicate entity id
+    const dupEntityId = makeValidConfig();
+    dupEntityId.entities.push({
+      ...dupEntityId.entities[0],
+      entityId: "light.demo_other",
+    });
+    expect(DashboardConfigSchema.safeParse(dupEntityId).success).toBe(false);
+
+    // Duplicate entity entityId
+    const dupHaEntityId = makeValidConfig();
+    dupHaEntityId.entities.push({
+      ...dupHaEntityId.entities[0],
+      id: "ent-duplicate-ha-id",
+    });
+    expect(DashboardConfigSchema.safeParse(dupHaEntityId).success).toBe(false);
+
+    // Dangling entity.floorId
+    const badEntityFloor = makeValidConfig();
+    badEntityFloor.entities[0] = { ...badEntityFloor.entities[0], floorId: "attic" };
+    expect(DashboardConfigSchema.safeParse(badEntityFloor).success).toBe(false);
+
+    // Duplicate overlay id on a floor
+    const dupOverlay = makeValidConfig();
+    dupOverlay.floors[0].v2d.overlays!.push({
+      ...dupOverlay.floors[0].v2d.overlays![0],
+      entityId: "climate.demo_living_ac",
+    });
+    expect(DashboardConfigSchema.safeParse(dupOverlay).success).toBe(false);
+
+    // Dangling overlay entityId
+    const badOverlayEntity = makeValidConfig();
+    badOverlayEntity.floors[0].v2d.overlays![0] = {
+      ...badOverlayEntity.floors[0].v2d.overlays![0],
+      entityId: "light.demo_missing",
+    };
+    expect(DashboardConfigSchema.safeParse(badOverlayEntity).success).toBe(false);
+
+    // Dangling summaryWidgets floorId
+    const badSummaryFloor = makeValidConfig();
+    badSummaryFloor.summaryWidgets![0] = {
+      ...badSummaryFloor.summaryWidgets![0],
+      floorId: "missing-floor",
+    };
+    expect(DashboardConfigSchema.safeParse(badSummaryFloor).success).toBe(false);
+  });
 });
 
 describe("FloorManifestV1Schema", () => {
@@ -166,6 +256,19 @@ describe("FloorManifestV1Schema", () => {
     expect(parsed.schemaVersion).toBe(1);
     expect(parsed.overlays).toHaveLength(1);
     expect(parsed.anchors).toHaveLength(1);
+  });
+
+  it("rejects unknown keys on FloorManifestV1Schema", () => {
+    const result = FloorManifestV1Schema.safeParse({
+      schemaVersion: 1,
+      floorId: "ground",
+      baseImage: "ground-base.png",
+      sourceWidth: 1920,
+      sourceHeight: 1080,
+      overlays: [],
+      extraManifestKey: true,
+    });
+    expect(result.success).toBe(false);
   });
 });
 

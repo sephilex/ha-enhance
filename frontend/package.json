@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
   "scripts": {
     "dev": "vite",
     "build": "vite build",
@@ -10,7 +13,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "schema:export": "node scripts/export-schema.mjs",
-    "check:css": "node scripts/check-css-compat.mjs"
+    "check:css": "node scripts/check-css-compat.mjs",
+    "verify": "pnpm run typecheck && pnpm test && pnpm run schema:export && pnpm run build && pnpm run check:css"
   },
   "dependencies": {
     "react": "^19.3.1",

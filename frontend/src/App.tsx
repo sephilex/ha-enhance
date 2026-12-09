@@ -69,8 +69,9 @@ export default function App({ haClient, configLoader, viewport }: AppProps) {
     return () => {
       cancelled = true;
       dispose?.();
+      void haClient.disconnect();
     };
-  }, [store]);
+  }, [store, haClient]);
 
   return (
     <DashboardProvider store={store} haClient={haClient}>

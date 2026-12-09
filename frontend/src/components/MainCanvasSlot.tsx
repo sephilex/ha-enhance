@@ -1,19 +1,19 @@
 import type { ComponentType } from "react";
+import type { ViewportSlotProps } from "../contracts";
 import { useDashboardStore } from "../state/DashboardContext";
 import { Floorplan2DViewport } from "./Floorplan2DViewport";
 import styles from "./MainCanvasSlot.module.css";
 
-export interface ViewportSlotProps {
-  activeFloorId: string | null;
-  onSelectFloor: (floorId: string) => void;
-}
+export type { ViewportSlotProps };
 
 export interface MainCanvasSlotProps {
   viewport?: ComponentType<ViewportSlotProps>;
 }
 
 /**
- * Pluggable main viewport container sharing floor & entity state with the sidebar.
+ * Pluggable main viewport container. Floor selection flows via `ViewportSlotProps`
+ * (`activeFloorId`, `onSelectFloor`), while entity bindings, live HA states, and
+ * actions come from the shared dashboard store hook (`useDashboardStore`).
  */
 export function MainCanvasSlot({ viewport: ViewportComponent }: MainCanvasSlotProps) {
   const activeFloorId = useDashboardStore((s) => s.activeFloorId);

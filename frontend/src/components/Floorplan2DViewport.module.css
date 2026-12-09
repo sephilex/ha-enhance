@@ -81,10 +81,15 @@
   transition: transform 140ms ease, border-color 140ms ease, background-color 140ms ease;
 }
 
-.pinButton:hover {
+.pinButton:hover:not(:disabled) {
   transform: translateY(-1px);
   background: rgba(24, 34, 52, 0.94);
   border-color: var(--color-text-secondary);
+}
+
+.pinButton:disabled {
+  opacity: 0.65;
+  cursor: progress;
 }
 
 .pinButtonActive {

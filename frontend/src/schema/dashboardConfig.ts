@@ -9,7 +9,14 @@ export const EntityKindSchema = z.enum([
   "sensor",
 ]);
 
-export const FloorOverlaySchema = z.object({
+export const OverlayBlendModeSchema = z.enum([
+  "screen",
+  "lighten",
+  "plus-lighter",
+  "normal",
+]);
+
+export const FloorOverlaySchema = z.strictObject({
   id: z.string().min(1),
   entityId: z.string().min(1),
   image: z.string().min(1),
@@ -19,10 +26,10 @@ export const FloorOverlaySchema = z.object({
   height: z.number().positive(),
   sourceWidth: z.number().positive(),
   sourceHeight: z.number().positive(),
-  blendMode: z.string().min(1).optional(),
+  blendMode: OverlayBlendModeSchema.optional(),
 });
 
-export const FloorV2dSchema = z.object({
+export const FloorV2dSchema = z.strictObject({
   baseImage: z.string().min(1),
   floorPlanImage: z.string().min(1).optional(),
   sourceWidth: z.number().positive(),
@@ -30,7 +37,7 @@ export const FloorV2dSchema = z.object({
   overlays: z.array(FloorOverlaySchema).optional(),
 });
 
-export const FloorSchema = z.object({
+export const FloorSchema = z.strictObject({
   id: z.string().min(1),
   name: z.string().min(1),
   order: z.number().int(),
@@ -38,17 +45,17 @@ export const FloorSchema = z.object({
   v3d: z.record(z.string(), z.unknown()).optional(),
 });
 
-export const EntityV2dPlacementSchema = z.object({
+export const EntityV2dPlacementSchema = z.strictObject({
   x: z.number().min(0).max(1),
   y: z.number().min(0).max(1),
 });
 
-export const EntityViewsSchema = z.object({
+export const EntityViewsSchema = z.strictObject({
   v2d: EntityV2dPlacementSchema.optional(),
   v3d: z.record(z.string(), z.unknown()).optional(),
 });
 
-export const EntityBindingSchema = z.object({
+export const EntityBindingSchema = z.strictObject({
   id: z.string().min(1),
   entityId: z.string().min(1),
   floorId: z.string().min(1),
@@ -59,7 +66,7 @@ export const EntityBindingSchema = z.object({
   views: EntityViewsSchema.optional(),
 });
 
-export const SummaryWidgetSchema = z.object({
+export const SummaryWidgetSchema = z.strictObject({
   id: z.string().min(1),
   entityId: z.string().min(1),
   label: z.string().min(1),
@@ -68,12 +75,12 @@ export const SummaryWidgetSchema = z.object({
   unit: z.string().min(1).optional(),
 });
 
-export const DashboardMetadataSchema = z.object({
+export const DashboardMetadataSchema = z.strictObject({
   title: z.string().min(1),
   defaultFloorId: z.string().min(1).optional(),
 });
 
-export const DashboardConfigSchema = z.object({
+const DashboardConfigBaseSchema = z.strictObject({
   schemaVersion: z.literal(1),
   dashboard: DashboardMetadataSchema,
   floors: z.array(FloorSchema).min(1),
@@ -81,7 +88,101 @@ export const DashboardConfigSchema = z.object({
   summaryWidgets: z.array(SummaryWidgetSchema).optional(),
 });
 
-export const FloorAnchorSchema = z.object({
+export const DashboardConfigSchema = DashboardConfigBaseSchema.superRefine(
+  (config, ctx) => {
+    const floorIds = new Set<string>();
+    for (let floorIdx = 0; floorIdx < config.floors.length; floorIdx += 1) {
+      const floor = config.floors[floorIdx];
+      if (floorIds.has(floor.id)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["floors", floorIdx, "id"],
+          message: `Duplicate floor id '${floor.id}'`,
+        });
+      }
+      floorIds.add(floor.id);
+    }
+
+    if (
+      config.dashboard.defaultFloorId !== undefined &&
+      !floorIds.has(config.dashboard.defaultFloorId)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["dashboard", "defaultFloorId"],
+        message: `defaultFloorId '${config.dashboard.defaultFloorId}' does not match any floor`,
+      });
+    }
+
+    const entityBindingIds = new Set<string>();
+    const entityIds = new Set<string>();
+    for (let idx = 0; idx < config.entities.length; idx += 1) {
+      const entity = config.entities[idx];
+      if (entityBindingIds.has(entity.id)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["entities", idx, "id"],
+          message: `Duplicate entity id '${entity.id}'`,
+        });
+      }
+      entityBindingIds.add(entity.id);
+
+      if (entityIds.has(entity.entityId)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["entities", idx, "entityId"],
+          message: `Duplicate entityId '${entity.entityId}'`,
+        });
+      }
+      entityIds.add(entity.entityId);
+
+      if (!floorIds.has(entity.floorId)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["entities", idx, "floorId"],
+          message: `Entity '${entity.entityId}' references unknown floorId '${entity.floorId}'`,
+        });
+      }
+    }
+
+    for (let floorIdx = 0; floorIdx < config.floors.length; floorIdx += 1) {
+      const overlays = config.floors[floorIdx].v2d.overlays ?? [];
+      const overlayIds = new Set<string>();
+      for (let ovIdx = 0; ovIdx < overlays.length; ovIdx += 1) {
+        const overlay = overlays[ovIdx];
+        if (overlayIds.has(overlay.id)) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["floors", floorIdx, "v2d", "overlays", ovIdx, "id"],
+            message: `Duplicate overlay id '${overlay.id}' on floor '${config.floors[floorIdx].id}'`,
+          });
+        }
+        overlayIds.add(overlay.id);
+
+        if (!entityIds.has(overlay.entityId)) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["floors", floorIdx, "v2d", "overlays", ovIdx, "entityId"],
+            message: `Overlay '${overlay.id}' references unknown entityId '${overlay.entityId}'`,
+          });
+        }
+      }
+    }
+
+    for (let idx = 0; idx < (config.summaryWidgets?.length ?? 0); idx += 1) {
+      const widget = config.summaryWidgets?.[idx];
+      if (widget?.floorId !== undefined && !floorIds.has(widget.floorId)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["summaryWidgets", idx, "floorId"],
+          message: `Summary widget '${widget.id}' references unknown floorId '${widget.floorId}'`,
+        });
+      }
+    }
+  },
+);
+
+export const FloorAnchorSchema = z.strictObject({
   id: z.string().min(1),
   entityId: z.string().min(1).optional(),
   label: z.string().min(1).optional(),
@@ -89,7 +190,7 @@ export const FloorAnchorSchema = z.object({
   y: z.number().min(0).max(1),
 });
 
-export const FloorManifestV1Schema = z.object({
+export const FloorManifestV1Schema = z.strictObject({
   schemaVersion: z.literal(1),
   floorId: z.string().min(1),
   baseImage: z.string().min(1),
@@ -100,6 +201,7 @@ export const FloorManifestV1Schema = z.object({
 });
 
 export type EntityKind = z.infer<typeof EntityKindSchema>;
+export type OverlayBlendMode = z.infer<typeof OverlayBlendModeSchema>;
 export type FloorOverlay = z.infer<typeof FloorOverlaySchema>;
 export type FloorV2dConfig = z.infer<typeof FloorV2dSchema>;
 export type FloorConfig = z.infer<typeof FloorSchema>;

@@ -41,17 +41,16 @@ export { createDemoInitialStates };
 /**
  * Create a pre-populated FakeHaClient configured for Demo runtime.
  */
-export function createDemoHaClient(configLoader: ConfigLoader = new DemoConfigLoader()): FakeHaClient {
+export function createDemoHaClient(
+  configLoader: DemoConfigLoader = new DemoConfigLoader(),
+): FakeHaClient {
   const client = new FakeHaClient(createDemoInitialStates(), {
     initialStatus: "disconnected",
     autoApply: true,
   });
 
-  const resolvedSnapshot = configLoader.resolveAssetUrl("demo/camera-porch.svg");
-  const snapshotUrl = typeof resolvedSnapshot === "string" ? resolvedSnapshot : "demo/camera-porch.svg";
-
   client.setCameraCapabilities("camera.demo_front_porch", {
-    snapshotUrl,
+    snapshotUrl: configLoader.resolveAssetUrl("demo/camera-porch.svg"),
     streamTypes: ["snapshot"],
   });
 
