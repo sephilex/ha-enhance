@@ -1,69 +1,22 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
   <head>
-    <meta charset="utf-8" />
+    <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="color-scheme" content="dark" />
-    <title>HA Enhance</title>
-    <style>
-      :root {
-        color-scheme: dark;
-        --bg-canvas: #0f1115;
-        --bg-surface: #171b22;
-        --text-primary: #eef2f7;
-        --text-muted: #98a2b3;
-        --accent: #38bdf8;
-      }
-
-      * {
-        box-sizing: border-box;
-      }
-
-      html,
-      body {
-        margin: 0;
-        min-height: 100%;
-        background-color: var(--bg-canvas);
-        color: var(--text-primary);
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      }
-
-      main {
-        min-height: 100vh;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        padding: 24px;
-      }
-
-      .card {
-        max-width: 440px;
-        width: 100%;
-        padding: 28px;
-        border-radius: 16px;
-        background-color: var(--bg-surface);
-        border: 1px solid rgba(255, 255, 255, 0.08);
-      }
-
-      h1 {
-        margin: 0 0 8px;
-        font-size: 1.25rem;
-        font-weight: 600;
-      }
-
-      p {
-        margin: 0;
-        color: var(--text-muted);
-        line-height: 1.5;
-      }
-    </style>
+    <meta name="theme-color" content="#090d14" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="HA Enhance" />
+    <link rel="manifest" href="/ha-enhance/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/ha-enhance/icons/apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="/ha-enhance/icons/icon.svg" />
+    <title>HA Enhance — Smart Home Floorplan</title>
+    <script type="module" crossorigin src="/ha-enhance/assets/index-CWOg-ruS.js"></script>
+    <link rel="stylesheet" crossorigin href="/ha-enhance/assets/index-DcKkcDE9.css">
   </head>
   <body>
-    <main>
-      <section class="card" aria-label="HA Enhance Standalone Entrypoint">
-        <h1>HA Enhance</h1>
-        <p>Standalone full-screen control panel backend is active.</p>
-      </section>
-    </main>
+    <div id="root"></div>
   </body>
 </html>

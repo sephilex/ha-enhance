@@ -41,9 +41,11 @@ export interface ActiveModalState {
 export interface DashboardStoreOptions {
   optimisticTimeouts?: OptimisticTimeoutPolicy;
   locale?: Locale;
+  assetRefreshIntervalMs?: number;
 }
 
 const MAX_TOASTS = 5;
+const DEFAULT_ASSET_REFRESH_INTERVAL_MS = 240_000;
 
 export interface ToastNotification {
   id: string;
@@ -90,6 +92,7 @@ export interface DashboardStoreState {
   diagnosticsOpen: boolean;
 
   initialize: () => Promise<() => void>;
+  refreshAssetUrls: () => Promise<void>;
   setActiveFloor: (floorId: string) => void;
   openEntityControl: (entityId: string, mode?: ModalMode) => void;
   closeEntityControl: () => void;
@@ -144,6 +147,23 @@ async function resolveAllAssetUrls(
   return Object.fromEntries(entries);
 }
 
+function areAssetUrlMapsEqual(
+  prev: Record<string, string>,
+  next: Record<string, string>,
+): boolean {
+  const prevKeys = Object.keys(prev);
+  const nextKeys = Object.keys(next);
+  if (prevKeys.length !== nextKeys.length) {
+    return false;
+  }
+  for (const key of nextKeys) {
+    if (prev[key] !== next[key]) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function extractOverrides(ops: ReadonlyMap<string, InternalPendingOp>): Map<string, OptimisticEntry> {
   const overrides = new Map<string, OptimisticEntry>();
   for (const [entityId, op] of ops.entries()) {
@@ -189,6 +209,9 @@ export function createDashboardStore(
   const pendingOperations = new Map<string, InternalPendingOp>();
   let opSeq = 0;
   let toastSeq = 0;
+  let activeInitEpoch = 0;
+  let refreshAssetUrlsPromise: Promise<void> | null = null;
+  let activeCleanupAssetRefresh: (() => void) | null = null;
   let rawConfigPayload: unknown;
   let hasRawConfigPayload = false;
 
@@ -233,6 +256,11 @@ export function createDashboardStore(
     diagnosticsOpen: false,
 
     async initialize() {
+      activeCleanupAssetRefresh?.();
+      activeCleanupAssetRefresh = null;
+      activeInitEpoch += 1;
+      const initEpoch = activeInitEpoch;
+
       set({
         loading: true,
         error: null,
@@ -318,12 +346,30 @@ export function createDashboardStore(
       });
 
       let active = true;
+      let refreshTimerId: ReturnType<typeof setInterval> | null = null;
+      let visibilityListener: (() => void) | null = null;
+
+      const cleanupAssetRefresh = () => {
+        if (refreshTimerId !== null) {
+          clearInterval(refreshTimerId);
+          refreshTimerId = null;
+        }
+        if (visibilityListener && typeof document !== "undefined") {
+          document.removeEventListener("visibilitychange", visibilityListener);
+          visibilityListener = null;
+        }
+        if (activeCleanupAssetRefresh === cleanupAssetRefresh) {
+          activeCleanupAssetRefresh = null;
+        }
+      };
+      activeCleanupAssetRefresh = cleanupAssetRefresh;
+
       try {
         const rawPayload = configLoader.loadRawConfig
           ? await configLoader.loadRawConfig()
           : await configLoader.loadConfig();
 
-        if (active) {
+        if (active && initEpoch === activeInitEpoch) {
           rawConfigPayload = rawPayload;
           hasRawConfigPayload = true;
           const parsed = parseDashboardConfigTolerant(rawPayload, get().locale);
@@ -342,11 +388,11 @@ export function createDashboardStore(
           } else {
             const assetPaths = collectFloorAssetPaths(parsed.config.floors);
             const assetUrls = await resolveAllAssetUrls(configLoader, assetPaths);
-            if (active) {
+            if (active && initEpoch === activeInitEpoch) {
               await haClient.connect();
             }
 
-            if (active) {
+            if (active && initEpoch === activeInitEpoch) {
               set({
                 config: parsed.config,
                 configDiagnostics: parsed.issues,
@@ -356,11 +402,38 @@ export function createDashboardStore(
                 loading: false,
                 error: null,
               });
+
+              const intervalMs =
+                options.assetRefreshIntervalMs ?? DEFAULT_ASSET_REFRESH_INTERVAL_MS;
+              if (intervalMs > 0) {
+                refreshTimerId = setInterval(() => {
+                  if (!active || initEpoch !== activeInitEpoch) {
+                    return;
+                  }
+                  void get()
+                    .refreshAssetUrls()
+                    .catch(() => undefined);
+                }, intervalMs);
+              }
+
+              if (typeof document !== "undefined") {
+                visibilityListener = () => {
+                  if (!active || initEpoch !== activeInitEpoch) {
+                    return;
+                  }
+                  if (document.visibilityState === "visible") {
+                    void get()
+                      .refreshAssetUrls()
+                      .catch(() => undefined);
+                  }
+                };
+                document.addEventListener("visibilitychange", visibilityListener);
+              }
             }
           }
         }
       } catch (err) {
-        if (active) {
+        if (active && initEpoch === activeInitEpoch) {
           set({
             loading: false,
             error: err instanceof Error ? err.message : "Failed to initialize dashboard",
@@ -370,10 +443,46 @@ export function createDashboardStore(
 
       return () => {
         active = false;
+        if (activeInitEpoch === initEpoch) {
+          activeInitEpoch += 1;
+        }
+        cleanupAssetRefresh();
         unsubEntities();
         unsubConnection();
         clearAllPendingOperations();
       };
+    },
+
+    async refreshAssetUrls() {
+      const config = get().config;
+      if (!config) {
+        return;
+      }
+      const assetPaths = collectFloorAssetPaths(config.floors);
+      if (assetPaths.length === 0) {
+        return;
+      }
+      if (refreshAssetUrlsPromise) {
+        return refreshAssetUrlsPromise;
+      }
+
+      const startEpoch = activeInitEpoch;
+      const promise = (async () => {
+        const nextAssetUrls = await resolveAllAssetUrls(configLoader, assetPaths);
+        if (startEpoch !== activeInitEpoch) {
+          return;
+        }
+        if (!areAssetUrlMapsEqual(get().assetUrls, nextAssetUrls)) {
+          set({ assetUrls: nextAssetUrls });
+        }
+      })().finally(() => {
+        if (refreshAssetUrlsPromise === promise) {
+          refreshAssetUrlsPromise = null;
+        }
+      });
+
+      refreshAssetUrlsPromise = promise;
+      return promise;
     },
 
     setActiveFloor(floorId: string) {

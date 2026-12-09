@@ -18,7 +18,8 @@ export interface HaClientEnv {
 
 export type ResolvedHaClientConfig =
   | { mode: "demo" }
-  | { mode: "live"; hassUrl: string; token: string; viaDevProxy: boolean };
+  | { mode: "live"; hassUrl: string; token: string; viaDevProxy: boolean }
+  | { mode: "oauth"; hassUrl: string };
 
 export interface CreateAppHaClientOptions<
   TAuth = unknown,
@@ -30,10 +31,14 @@ export interface CreateAppHaClientOptions<
   liveTransport?: LiveHaTransport<TAuth, TConn>;
 }
 
-function normalizeHttpOrigin(rawUrl: string | undefined, fieldName: string): string {
+function normalizeHttpOrigin(
+  rawUrl: string | undefined,
+  fieldName: string,
+  modeName: string,
+): string {
   const trimmed = rawUrl?.trim();
   if (!trimmed) {
-    throw new Error(`${fieldName} must be set to a valid http(s) URL when VITE_HA_MODE=live`);
+    throw new Error(`${fieldName} must be set to a valid http(s) URL when VITE_HA_MODE=${modeName}`);
   }
 
   let parsed: URL;
@@ -62,9 +67,21 @@ export function resolveHaClientConfig(
     return { mode: "demo" };
   }
 
+  if (rawMode === "oauth") {
+    const hassUrl = normalizeHttpOrigin(
+      runtimeOrigin ?? (typeof window !== "undefined" ? window.location.origin : undefined),
+      "runtimeOrigin",
+      "oauth",
+    );
+    return {
+      mode: "oauth",
+      hassUrl,
+    };
+  }
+
   if (rawMode !== "live") {
     throw new Error(
-      `Unsupported VITE_HA_MODE "${env.VITE_HA_MODE}". Expected "demo" or "live".`,
+      `Unsupported VITE_HA_MODE "${env.VITE_HA_MODE}". Expected "demo", "live", or "oauth".`,
     );
   }
 
@@ -81,7 +98,7 @@ export function resolveHaClientConfig(
     );
   }
 
-  const haUrl = normalizeHttpOrigin(env.VITE_HA_URL, "VITE_HA_URL");
+  const haUrl = normalizeHttpOrigin(env.VITE_HA_URL, "VITE_HA_URL", "live");
   const devProxySetting = env.VITE_HA_DEV_PROXY?.trim().toLowerCase();
   const useDevProxy = devProxySetting !== "false";
 
@@ -89,6 +106,7 @@ export function resolveHaClientConfig(
     const proxyOrigin = normalizeHttpOrigin(
       runtimeOrigin ?? (typeof window !== "undefined" ? window.location.origin : undefined),
       "runtimeOrigin",
+      "live",
     );
     return {
       mode: "live",
@@ -130,6 +148,14 @@ export function createAppHaClient<
       }
     }
     return client;
+  }
+
+  if (resolved.mode === "oauth") {
+    return new LiveHaClient({
+      hassUrl: resolved.hassUrl,
+      authMode: "oauth",
+      ...(options.liveTransport ? { transport: options.liveTransport } : {}),
+    });
   }
 
   return new LiveHaClient({
