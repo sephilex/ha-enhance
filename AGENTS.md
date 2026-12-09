@@ -26,3 +26,7 @@ Before merging any branch or PR into `main` (whether per-ticket `/implement` or 
    - When already executing inside Claude Code, run an independent fresh-context review (`/code-review` / review subagent) instead of invoking `claude-drive` recursively.
    - Verify reviewer findings, commit fixes for valid issues, and re-run tests before merge.
 3. **Human approval**: open/update a PR with the `/pr` template (Summary, Evidence, Merge Danger) and wait for human merge approval into `main`.
+
+## Local Private Context
+
+If a gitignored `.local/HOME-CONTEXT.md` exists in the repo root, read it for local deployment targets, test hardware notes, and external asset conventions. Never commit or quote private host addresses, entity IDs, credentials, or artwork from `.local/` into Git commits, PRs, or public issues.

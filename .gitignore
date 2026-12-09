@@ -1,0 +1,25 @@
+# Local private context, configs, credentials, and deployment targets (NEVER commit)
+.local/
+local/
+private/
+.env
+.env*.local
+deploy.env
+
+# OS & editor
+.DS_Store
+.vscode/
+.idea/
+
+# Node / Frontend
+node_modules/
+dist/
+coverage/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
