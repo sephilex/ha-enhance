@@ -1,0 +1,76 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Never cancel runs on main so every merged commit keeps its own CI record.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run verify
+      - name: Exported schemas must be committed (no drift, no untracked files)
+        run: |
+          if [ -n "$(git status --porcelain -- schemas/)" ]; then
+            git status --porcelain -- schemas/
+            git diff -- schemas/
+            exit 1
+          fi
+
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Fail instead of silently re-locking when uv.lock is out of date.
+      UV_LOCKED: "1"
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.12"
+      - run: uv sync --locked
+      - run: uv run --locked pytest -v
+
+  privacy-guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Guard self-tests
+        run: python3 -m unittest discover -s .github/scripts -p "test_*.py" -v
+      - name: Scan tracked files
+        run: python3 .github/scripts/privacy_guard.py
