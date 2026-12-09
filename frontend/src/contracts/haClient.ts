@@ -28,6 +28,11 @@ export interface CameraCapabilities {
   snapshotUrl: string;
   streamTypes: Array<CameraStreamType>;
   getStreamUrl?: (type: string) => Promise<string>;
+  negotiateWebRtc?: (
+    offerSdp: string,
+    signal?: AbortSignal,
+  ) => Promise<{ answerSdp: string }>;
+  snapshotRefreshMs?: number;
 }
 
 /**
