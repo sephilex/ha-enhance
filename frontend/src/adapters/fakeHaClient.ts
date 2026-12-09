@@ -304,20 +304,43 @@ export class FakeHaClient implements HaClientAdapter {
     }
 
     if (domain === "climate") {
-      if (service === "set_temperature" && typeof serviceData?.temperature === "number") {
-        return {
-          ...current,
-          attributes: {
-            ...current.attributes,
-            temperature: serviceData.temperature,
-          },
-          last_updated: now,
-        };
+      if (service === "set_temperature") {
+        const nextAttributes = { ...current.attributes };
+        let updated = false;
+        if (typeof serviceData?.temperature === "number") {
+          nextAttributes.temperature = serviceData.temperature;
+          updated = true;
+        }
+        if (typeof serviceData?.target_temp_low === "number") {
+          nextAttributes.target_temp_low = serviceData.target_temp_low;
+          updated = true;
+        }
+        if (typeof serviceData?.target_temp_high === "number") {
+          nextAttributes.target_temp_high = serviceData.target_temp_high;
+          updated = true;
+        }
+        if (updated) {
+          return {
+            ...current,
+            attributes: nextAttributes,
+            last_updated: now,
+          };
+        }
       }
       if (service === "set_hvac_mode" && typeof serviceData?.hvac_mode === "string") {
         return {
           ...current,
           state: serviceData.hvac_mode,
+          last_updated: now,
+        };
+      }
+      if (service === "set_fan_mode" && typeof serviceData?.fan_mode === "string") {
+        return {
+          ...current,
+          attributes: {
+            ...current.attributes,
+            fan_mode: serviceData.fan_mode,
+          },
           last_updated: now,
         };
       }
@@ -337,6 +360,22 @@ export class FakeHaClient implements HaClientAdapter {
           ...current,
           state: "closed",
           attributes: { ...current.attributes, current_position: 0 },
+          last_updated: now,
+        };
+      }
+      if (service === "set_cover_position" && typeof serviceData?.position === "number") {
+        const position = Math.max(0, Math.min(100, Math.round(serviceData.position)));
+        return {
+          ...current,
+          state: position <= 0 ? "closed" : "open",
+          attributes: { ...current.attributes, current_position: position },
+          last_updated: now,
+        };
+      }
+      if (service === "stop_cover") {
+        return {
+          ...current,
+          state: current.attributes.current_position === 0 ? "closed" : "open",
           last_updated: now,
         };
       }

@@ -176,7 +176,7 @@ export function computeOptimisticPatch(
     }
 
     if (service === "set_cover_position" && typeof serviceData?.position === "number") {
-      const position = serviceData.position;
+      const position = Math.max(0, Math.min(100, serviceData.position));
       const nextState = position <= 0 ? "closed" : "open";
       return {
         optimisticEntity: {
@@ -190,6 +190,10 @@ export function computeOptimisticPatch(
         expectedState: nextState,
         expectedAttributes: { current_position: position },
       };
+    }
+
+    if (service === "stop_cover") {
+      return null;
     }
   }
 
@@ -205,8 +209,51 @@ export function computeOptimisticPatch(
       };
     }
 
-    if (service === "set_temperature" && typeof serviceData?.temperature === "number") {
-      const targetTemp = serviceData.temperature;
+    if (service === "set_temperature") {
+      if (typeof serviceData?.temperature === "number") {
+        const targetTemp = serviceData.temperature;
+        const projectedState = currentEffective?.state ?? "auto";
+        return {
+          optimisticEntity: {
+            ...base,
+            state: projectedState,
+            attributes: {
+              ...base.attributes,
+              temperature: targetTemp,
+            },
+          },
+          expectedState: currentEffective?.state ?? null,
+          expectedAttributes: { temperature: targetTemp },
+        };
+      }
+
+      const hasLow = typeof serviceData?.target_temp_low === "number";
+      const hasHigh = typeof serviceData?.target_temp_high === "number";
+      if (hasLow || hasHigh) {
+        const nextAttributes = { ...base.attributes };
+        const expectedAttributes: Record<string, unknown> = {};
+        if (hasLow) {
+          nextAttributes.target_temp_low = serviceData.target_temp_low;
+          expectedAttributes.target_temp_low = serviceData.target_temp_low;
+        }
+        if (hasHigh) {
+          nextAttributes.target_temp_high = serviceData.target_temp_high;
+          expectedAttributes.target_temp_high = serviceData.target_temp_high;
+        }
+        const projectedState = currentEffective?.state ?? "auto";
+        return {
+          optimisticEntity: {
+            ...base,
+            state: projectedState,
+            attributes: nextAttributes,
+          },
+          expectedState: currentEffective?.state ?? null,
+          expectedAttributes,
+        };
+      }
+    }
+
+    if (service === "set_fan_mode" && typeof serviceData?.fan_mode === "string") {
       const projectedState = currentEffective?.state ?? "auto";
       return {
         optimisticEntity: {
@@ -214,11 +261,11 @@ export function computeOptimisticPatch(
           state: projectedState,
           attributes: {
             ...base.attributes,
-            temperature: targetTemp,
+            fan_mode: serviceData.fan_mode,
           },
         },
         expectedState: currentEffective?.state ?? null,
-        expectedAttributes: { temperature: targetTemp },
+        expectedAttributes: { fan_mode: serviceData.fan_mode },
       };
     }
   }
