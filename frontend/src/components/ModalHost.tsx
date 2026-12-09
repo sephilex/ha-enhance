@@ -1,8 +1,10 @@
-import { useEffect, useId, useRef, useState } from "react";
-import type { CameraCapabilities, HaEntityState } from "../contracts";
+import { useEffect, useId, useRef } from "react";
+import type { HaEntityState } from "../contracts";
 import type { EntityBinding } from "../schema/dashboardConfig";
 import { useDashboardStore, useHaClient } from "../state/DashboardContext";
+import type { ModalMode } from "../state/createDashboardStore";
 import { resolveEntityKind } from "../state/entityHelpers";
+import { CameraPreviewPanel } from "./CameraPreviewPanel";
 import { ClimateControlPanel } from "./ClimateControlPanel";
 import { CoverControlPanel } from "./CoverControlPanel";
 import { LightControlPanel } from "./LightControlPanel";
@@ -18,59 +20,36 @@ function outsideDialogRect(event: PointerEvent, dialog: HTMLDialogElement): bool
   );
 }
 
-type CameraLoadState =
-  | { entityId: string; status: "loading"; caps: null }
-  | { entityId: string; status: "ready"; caps: CameraCapabilities }
-  | { entityId: string; status: "error"; caps: null };
-
 interface EntityModalBodyProps {
   entityId: string;
+  mode: ModalMode;
   binding: EntityBinding | undefined;
   haState: HaEntityState | undefined;
-  cameraState: CameraLoadState | null;
   isPending: boolean;
 }
 
 function EntityModalBody({
   entityId,
+  mode,
   binding,
   haState,
-  cameraState,
   isPending,
 }: EntityModalBodyProps) {
+  const haClient = useHaClient();
   const toggleSwitch = useDashboardStore((s) => s.toggleSwitch);
   const kind = resolveEntityKind(entityId, binding);
   const label = binding?.label ?? entityId;
 
-  if (kind === "camera") {
-    const isLoading = !cameraState || cameraState.entityId !== entityId || cameraState.status === "loading";
-    const caps = cameraState && cameraState.entityId === entityId ? cameraState.caps : null;
-
+  if (mode === "camera" || kind === "camera") {
     return (
       <div className={styles.body}>
-        <div className={styles.statRow}>
-          <span className={styles.statLabel}>Feed Status</span>
-          <span className={styles.statValue}>{haState?.state ?? "unknown"}</span>
-        </div>
-        {isLoading ? (
-          <p className={styles.statLabel}>Loading camera capabilities…</p>
-        ) : caps?.snapshotUrl ? (
-          <div className={styles.cameraFrame}>
-            <img
-              src={caps.snapshotUrl}
-              alt={`${label} snapshot`}
-              className={styles.cameraImage}
-            />
-          </div>
-        ) : (
-          <p className={styles.statLabel}>No snapshot available</p>
-        )}
-        {caps && (
-          <div className={styles.statRow}>
-            <span className={styles.statLabel}>Streams</span>
-            <span className={styles.statValue}>{caps.streamTypes.join(", ")}</span>
-          </div>
-        )}
+        <CameraPreviewPanel
+          key={entityId}
+          entityId={entityId}
+          label={label}
+          haClient={haClient}
+          feedState={haState?.state}
+        />
       </div>
     );
   }
@@ -131,13 +110,11 @@ export function ModalHost() {
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const previouslyFocusedRef = useRef<HTMLElement | null>(null);
   const headingId = useId();
-  const haClient = useHaClient();
   const config = useDashboardStore((s) => s.config);
   const entities = useDashboardStore((s) => s.entities);
   const pendingEntityIds = useDashboardStore((s) => s.pendingEntityIds);
   const activeModal = useDashboardStore((s) => s.activeModal);
   const closeEntityControl = useDashboardStore((s) => s.closeEntityControl);
-  const [cameraState, setCameraState] = useState<CameraLoadState | null>(null);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -207,34 +184,6 @@ export function ModalHost() {
     };
   }, [closeEntityControl]);
 
-  useEffect(() => {
-    if (!activeModal || activeModal.mode !== "camera") {
-      setCameraState(null);
-      return;
-    }
-
-    const targetEntityId = activeModal.entityId;
-    let cancelled = false;
-    setCameraState({ entityId: targetEntityId, status: "loading", caps: null });
-
-    void haClient
-      .getCameraCapabilities(targetEntityId)
-      .then((caps) => {
-        if (!cancelled) {
-          setCameraState({ entityId: targetEntityId, status: "ready", caps });
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setCameraState({ entityId: targetEntityId, status: "error", caps: null });
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [activeModal, haClient]);
-
   const binding = activeModal
     ? config?.entities.find((item) => item.entityId === activeModal.entityId)
     : undefined;
@@ -271,9 +220,9 @@ export function ModalHost() {
       {activeModal && (
         <EntityModalBody
           entityId={activeModal.entityId}
+          mode={activeModal.mode}
           binding={binding}
           haState={haState}
-          cameraState={cameraState}
           isPending={isPending}
         />
       )}

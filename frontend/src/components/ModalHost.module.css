@@ -147,17 +147,3 @@
   background: var(--color-accent-amber-soft);
   color: #fef3c7;
 }
-
-.cameraFrame {
-  width: 100%;
-  border-radius: var(--radius-md);
-  overflow: hidden;
-  border: 1px solid var(--color-border-subtle);
-  background: #070b12;
-}
-
-.cameraImage {
-  display: block;
-  width: 100%;
-  height: auto;
-}

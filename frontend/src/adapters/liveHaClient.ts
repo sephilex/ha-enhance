@@ -8,17 +8,26 @@ import {
   ERR_INVALID_AUTH,
   ERR_INVALID_AUTH_CALLBACK,
   ERR_INVALID_HTTPS_TO_HTTP,
+  getAuth,
   subscribeEntities,
   type Auth,
+  type AuthData,
   type Connection,
+  type getAuthOptions,
 } from "home-assistant-js-websocket";
 import type {
   CallServiceParams,
   CameraCapabilities,
+  CameraStreamType,
   ConnectionStatus,
   HaClientAdapter,
   HaEntityState,
 } from "../contracts";
+
+export const HA_ENHANCE_OAUTH_STORAGE_KEY = "ha_enhance_oauth_tokens";
+const CAMERA_ENTITY_FEATURE_STREAM = 2;
+
+export type LiveHaAuthMode = "token" | "oauth";
 
 export type LiveHaConnectionEvent = "ready" | "disconnected" | "reconnect-error";
 
@@ -36,6 +45,7 @@ export interface LiveHaTransport<
   TConn extends LiveHaConnection = Connection,
 > {
   createLongLivedTokenAuth(hassUrl: string, token: string): TAuth;
+  getAuth?: (options: getAuthOptions) => Promise<TAuth>;
   createConnection(options: { auth: TAuth }): Promise<TConn>;
   subscribeEntities(
     conn: TConn,
@@ -55,12 +65,17 @@ export interface LiveHaClientOptions<
   TConn extends LiveHaConnection = Connection,
 > {
   hassUrl: string;
-  token: string;
+  token?: string;
+  authMode?: LiveHaAuthMode;
+  storage?: Storage | null;
+  redirectUrl?: string;
+  clientId?: string | null;
   transport?: LiveHaTransport<TAuth, TConn>;
 }
 
 const DEFAULT_LIVE_HA_TRANSPORT: LiveHaTransport<Auth, Connection> = {
   createLongLivedTokenAuth,
+  getAuth,
   createConnection: (options) => createConnection(options),
   subscribeEntities: (conn, onChange) =>
     subscribeEntities(conn, (states) => {
@@ -69,6 +84,90 @@ const DEFAULT_LIVE_HA_TRANSPORT: LiveHaTransport<Auth, Connection> = {
   callService: (conn, domain, service, serviceData, target) =>
     callService(conn, domain, service, serviceData, target),
 };
+
+interface OAuthAuthLike {
+  accessToken: string;
+  expired?: boolean;
+  refreshAccessToken?: () => Promise<void>;
+}
+
+function resolveDefaultStorage(): Storage | null {
+  try {
+    return typeof window !== "undefined" ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+function isValidAuthData(value: unknown): value is AuthData {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const candidate = value as Record<string, unknown>;
+  return (
+    typeof candidate.access_token === "string" &&
+    candidate.access_token.length > 0 &&
+    typeof candidate.refresh_token === "string" &&
+    candidate.refresh_token.length > 0 &&
+    typeof candidate.hassUrl === "string" &&
+    candidate.hassUrl.length > 0 &&
+    typeof candidate.expires === "number" &&
+    Number.isFinite(candidate.expires) &&
+    (candidate.clientId === undefined ||
+      candidate.clientId === null ||
+      typeof candidate.clientId === "string")
+  );
+}
+
+function isInvalidAuthError(err: unknown): boolean {
+  if (err === ERR_INVALID_AUTH || err === ERR_INVALID_AUTH_CALLBACK) {
+    return true;
+  }
+  if (typeof err === "object" && err !== null) {
+    const record = err as Record<string, unknown>;
+    if (record.code === ERR_INVALID_AUTH || record.code === ERR_INVALID_AUTH_CALLBACK) {
+      return true;
+    }
+    if (record.error === ERR_INVALID_AUTH || record.error === ERR_INVALID_AUTH_CALLBACK) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function stripOAuthCallbackParams(): void {
+  try {
+    if (typeof window === "undefined" || !window.location?.search) {
+      return;
+    }
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("auth_callback") !== "1") {
+      return;
+    }
+    params.delete("auth_callback");
+    params.delete("code");
+    params.delete("state");
+    const nextSearch = params.toString();
+    const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash ?? ""}`;
+    window.history?.replaceState?.(window.history.state, "", nextUrl);
+  } catch {
+    // Ignore history API errors in restricted environments.
+  }
+}
+
+function appendQueryToken(rawUrl: string, accessToken: string): string {
+  if (!accessToken || /^(?:data:|blob:)/i.test(rawUrl)) {
+    return rawUrl;
+  }
+  const hashIndex = rawUrl.indexOf("#");
+  const beforeHash = hashIndex >= 0 ? rawUrl.slice(0, hashIndex) : rawUrl;
+  const hash = hashIndex >= 0 ? rawUrl.slice(hashIndex) : "";
+  if (/[?&]token=/i.test(beforeHash)) {
+    return rawUrl;
+  }
+  const separator = beforeHash.includes("?") ? "&" : "?";
+  return `${beforeHash}${separator}token=${encodeURIComponent(accessToken)}${hash}`;
+}
 
 function cloneStates(states: Record<string, HaEntityState>): Record<string, HaEntityState> {
   const copy: Record<string, HaEntityState> = {};
@@ -121,12 +220,19 @@ export class LiveHaClient<
 {
   private readonly hassUrl: string;
   private readonly token: string;
+  private readonly authMode: LiveHaAuthMode;
+  private readonly customStorage: Storage | null | undefined;
+  private readonly redirectUrl: string | undefined;
+  private readonly clientId: string | null | undefined;
   private readonly transport: LiveHaTransport<TAuth, TConn>;
 
   private status: ConnectionStatus = "disconnected";
   private conn: TConn | null = null;
   private connectEpoch = 0;
   private connectPromise: Promise<void> | null = null;
+  private oauthAuth: TAuth | null = null;
+  private oauthAuthPromise: Promise<TAuth> | null = null;
+  private oauthRefreshPromise: Promise<void> | null = null;
   private unsubEntities: (() => void) | null = null;
   private attachedListeners: {
     conn: TConn;
@@ -141,10 +247,63 @@ export class LiveHaClient<
 
   constructor(options: LiveHaClientOptions<TAuth, TConn>) {
     this.hassUrl = options.hassUrl.trim().replace(/\/+$/, "");
-    this.token = options.token;
+    this.authMode = options.authMode ?? "token";
+    this.token = options.token ?? "";
+    this.customStorage = options.storage;
+    this.redirectUrl = options.redirectUrl;
+    this.clientId = options.clientId;
     this.transport =
       options.transport ??
       (DEFAULT_LIVE_HA_TRANSPORT as unknown as LiveHaTransport<TAuth, TConn>);
+  }
+
+  async getAccessToken(options?: { forceRefresh?: boolean }): Promise<string> {
+    if (this.authMode === "token") {
+      return this.token;
+    }
+
+    let auth = await this.resolveOAuthAuth();
+    let oauthLike = auth as unknown as OAuthAuthLike;
+
+    if (this.oauthRefreshPromise) {
+      await this.oauthRefreshPromise;
+      auth = await this.resolveOAuthAuth();
+      oauthLike = auth as unknown as OAuthAuthLike;
+    } else {
+      const shouldRefresh =
+        (options?.forceRefresh === true || oauthLike.expired === true) &&
+        typeof oauthLike.refreshAccessToken === "function";
+
+      if (shouldRefresh) {
+        const refreshPromise = (async () => {
+          try {
+            await oauthLike.refreshAccessToken!();
+          } catch (err) {
+            if (isInvalidAuthError(err)) {
+              this.saveTokens(null);
+              this.oauthAuth = null;
+              await this.resolveOAuthAuth();
+            } else {
+              throw normalizeHaError(err);
+            }
+          }
+        })().finally(() => {
+          if (this.oauthRefreshPromise === refreshPromise) {
+            this.oauthRefreshPromise = null;
+          }
+        });
+        this.oauthRefreshPromise = refreshPromise;
+        await refreshPromise;
+        auth = await this.resolveOAuthAuth();
+        oauthLike = auth as unknown as OAuthAuthLike;
+      }
+    }
+
+    if (typeof oauthLike.accessToken !== "string" || oauthLike.accessToken.length === 0) {
+      throw new Error("Home Assistant OAuth authentication did not return an access token");
+    }
+
+    return oauthLike.accessToken;
   }
 
   async connect(): Promise<void> {
@@ -198,13 +357,11 @@ export class LiveHaClient<
   }
 
   async callService(params: CallServiceParams): Promise<void> {
-    if (!this.conn || this.status !== "connected") {
-      throw new Error("Home Assistant client is not connected");
-    }
+    const conn = this.requireConnectedConn();
 
     try {
       await this.transport.callService(
-        this.conn,
+        conn,
         params.domain,
         params.service,
         params.serviceData,
@@ -217,27 +374,92 @@ export class LiveHaClient<
 
   async getCameraCapabilities(entityId: string): Promise<CameraCapabilities> {
     const entity = this.entities[entityId];
-    const entityPicture = entity?.attributes?.entity_picture;
-    const rawUrl =
+    const attrs = entity?.attributes;
+    const entityPicture = attrs?.entity_picture;
+    const rawSnapshotUrl =
       typeof entityPicture === "string" && entityPicture.trim().length > 0
         ? entityPicture.trim()
         : `/api/camera_proxy/${encodeURIComponent(entityId)}`;
 
-    const snapshotUrl =
-      /^(?:https?:|data:|blob:)/i.test(rawUrl) || !this.hassUrl
-        ? rawUrl
-        : `${this.hassUrl}${rawUrl.startsWith("/") ? rawUrl : `/${rawUrl}`}`;
+    const rawAccessToken = attrs?.access_token;
+    const accessToken =
+      typeof rawAccessToken === "string" && rawAccessToken.trim().length > 0
+        ? rawAccessToken.trim()
+        : "";
+
+    const snapshotUrl = this.resolveUrl(
+      accessToken ? appendQueryToken(rawSnapshotUrl, accessToken) : rawSnapshotUrl,
+    );
+
+    const supportedFeatures = attrs?.supported_features;
+    const rawStreamType = attrs?.frontend_stream_type;
+    const frontendStreamType =
+      typeof rawStreamType === "string" ? rawStreamType.trim().toLowerCase() : "";
+    const connected = this.isConnected();
+
+    const supportsHls =
+      (typeof supportedFeatures === "number" &&
+        Number.isFinite(supportedFeatures) &&
+        (supportedFeatures & CAMERA_ENTITY_FEATURE_STREAM) !== 0) ||
+      frontendStreamType === "hls";
+    const supportsMjpeg = accessToken.length > 0 || (supportsHls && connected);
+
+    if (!supportsHls && !supportsMjpeg) {
+      return {
+        snapshotUrl,
+        streamTypes: ["snapshot"],
+      };
+    }
+
+    const streamTypes: CameraStreamType[] = [];
+    if (supportsHls) {
+      streamTypes.push("hls");
+    }
+    if (supportsMjpeg) {
+      streamTypes.push("mjpeg");
+    }
+    streamTypes.push("snapshot");
+
+    const getStreamUrl = async (type: string): Promise<string> => {
+      if (type === "snapshot") {
+        return snapshotUrl;
+      }
+      if (type === "mjpeg") {
+        const basePath = `/api/camera_proxy_stream/${encodeURIComponent(entityId)}`;
+        if (accessToken) {
+          return this.resolveUrl(appendQueryToken(basePath, accessToken));
+        }
+        const signedPath = await this.signPath(basePath);
+        return this.resolveUrl(signedPath);
+      }
+      if (type === "hls") {
+        const conn = this.requireConnectedConn();
+        try {
+          const result = await conn.sendMessagePromise<{ url?: unknown }>({
+            type: "camera/stream",
+            entity_id: entityId,
+            format: "hls",
+          });
+          if (!result || typeof result.url !== "string" || result.url.trim().length === 0) {
+            throw new Error("Home Assistant camera/stream returned an invalid response");
+          }
+          return this.resolveUrl(result.url);
+        } catch (err) {
+          throw normalizeHaError(err);
+        }
+      }
+      throw new Error(`Unsupported camera stream type: ${type}`);
+    };
 
     return {
       snapshotUrl,
-      streamTypes: ["snapshot"],
+      streamTypes,
+      getStreamUrl,
     };
   }
 
   async signPath(path: string, expiresSeconds?: number): Promise<string> {
-    if (!this.conn || this.status !== "connected") {
-      throw new Error("Home Assistant client is not connected");
-    }
+    const conn = this.requireConnectedConn();
 
     const message: { type: string; path: string; expires?: number } = {
       type: "auth/sign_path",
@@ -248,7 +470,7 @@ export class LiveHaClient<
     }
 
     try {
-      const result = await this.conn.sendMessagePromise<{ path: string }>(message);
+      const result = await conn.sendMessagePromise<{ path: string }>(message);
       if (!result || typeof result.path !== "string") {
         throw new Error("Home Assistant auth/sign_path returned an invalid response");
       }
@@ -258,10 +480,122 @@ export class LiveHaClient<
     }
   }
 
+  private isConnected(): boolean {
+    return Boolean(this.conn && this.status === "connected");
+  }
+
+  private requireConnectedConn(): TConn {
+    if (!this.conn || this.status !== "connected") {
+      throw new Error("Home Assistant client is not connected");
+    }
+    return this.conn;
+  }
+
+  private resolveUrl(rawUrl: string): string {
+    const trimmed = rawUrl.trim();
+    if (!trimmed) {
+      return "";
+    }
+    if (/^(?:https?:|data:|blob:)/i.test(trimmed) || !this.hassUrl) {
+      return trimmed;
+    }
+    return `${this.hassUrl}${trimmed.startsWith("/") ? trimmed : `/${trimmed}`}`;
+  }
+
+  private getStorage(): Storage | null {
+    if (this.customStorage !== undefined) {
+      return this.customStorage;
+    }
+    return resolveDefaultStorage();
+  }
+
+  private saveTokens(data: AuthData | null): void {
+    try {
+      const storage = this.getStorage();
+      if (!storage) {
+        return;
+      }
+      if (data === null) {
+        storage.removeItem(HA_ENHANCE_OAUTH_STORAGE_KEY);
+      } else {
+        storage.setItem(HA_ENHANCE_OAUTH_STORAGE_KEY, JSON.stringify(data));
+      }
+    } catch {
+      // Ignore storage errors (e.g., SecurityError or QuotaExceededError).
+    }
+  }
+
+  private loadTokens(): AuthData | null {
+    try {
+      const storage = this.getStorage();
+      if (!storage) {
+        return null;
+      }
+      const raw = storage.getItem(HA_ENHANCE_OAUTH_STORAGE_KEY);
+      if (!raw) {
+        return null;
+      }
+      const parsed: unknown = JSON.parse(raw);
+      return isValidAuthData(parsed) ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async resolveOAuthAuth(): Promise<TAuth> {
+    if (this.oauthAuth) {
+      return this.oauthAuth;
+    }
+    if (this.oauthAuthPromise) {
+      return this.oauthAuthPromise;
+    }
+
+    const getAuthFn =
+      this.transport.getAuth ??
+      (getAuth as unknown as (options: getAuthOptions) => Promise<TAuth>);
+
+    const promise = (async () => {
+      try {
+        const auth = await getAuthFn({
+          hassUrl: this.hassUrl,
+          ...(this.clientId !== undefined ? { clientId: this.clientId } : {}),
+          ...(this.redirectUrl ? { redirectUrl: this.redirectUrl } : {}),
+          saveTokens: (data) => this.saveTokens(data),
+          loadTokens: async () => this.loadTokens(),
+        });
+        this.oauthAuth = auth;
+        return auth;
+      } catch (err) {
+        if (isInvalidAuthError(err)) {
+          this.saveTokens(null);
+          this.oauthAuth = null;
+        }
+        throw normalizeHaError(err);
+      } finally {
+        stripOAuthCallbackParams();
+      }
+    })().finally(() => {
+      if (this.oauthAuthPromise === promise) {
+        this.oauthAuthPromise = null;
+      }
+    });
+
+    this.oauthAuthPromise = promise;
+    return promise;
+  }
+
   private async performConnect(epoch: number): Promise<void> {
     let createdConn: TConn | null = null;
     try {
-      const auth = this.transport.createLongLivedTokenAuth(this.hassUrl, this.token);
+      const auth =
+        this.authMode === "oauth"
+          ? await this.resolveOAuthAuth()
+          : this.transport.createLongLivedTokenAuth(this.hassUrl, this.token);
+
+      if (epoch !== this.connectEpoch) {
+        return;
+      }
+
       createdConn = await this.transport.createConnection({ auth });
 
       if (epoch !== this.connectEpoch) {
@@ -278,6 +612,10 @@ export class LiveHaClient<
         this.emitConnectionStatus("connected");
       }
     } catch (err) {
+      if (this.authMode === "oauth" && isInvalidAuthError(err)) {
+        this.saveTokens(null);
+        this.oauthAuth = null;
+      }
       if (epoch === this.connectEpoch) {
         this.teardownConnection();
         if (createdConn && this.conn !== createdConn) {
@@ -316,9 +654,13 @@ export class LiveHaClient<
       this.emitConnectionStatus("connected");
     };
 
-    const onReconnectError: LiveHaConnectionListener = () => {
+    const onReconnectError: LiveHaConnectionListener = (_conn, eventData) => {
       if (this.conn !== conn || epoch !== this.connectEpoch) {
         return;
+      }
+      if (this.authMode === "oauth" && isInvalidAuthError(eventData)) {
+        this.saveTokens(null);
+        this.oauthAuth = null;
       }
       this.emitConnectionStatus("error");
     };

@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:ha": "vite build --mode ha",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

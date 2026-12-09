@@ -39,6 +39,7 @@ import styles from "./Floorplan2DViewport.module.css";
 
 const ZOOM_STEP = 0.5;
 const DOUBLE_TAP_MAX_DRIFT_PX = 48;
+const MAX_ASSET_SIGN_RETRIES = 2;
 export const LONG_PRESS_DELAY_MS = 450;
 
 function isInteractiveTarget(target: EventTarget | null): boolean {
@@ -86,6 +87,7 @@ export function Floorplan2DViewport({ activeFloorId }: ViewportSlotProps) {
   const locale = useDashboardStore((s) => s.locale);
   const pendingEntityIds = useDashboardStore((s) => s.pendingEntityIds);
   const assetUrls = useDashboardStore((s) => s.assetUrls);
+  const refreshAssetUrls = useDashboardStore((s) => s.refreshAssetUrls);
   const toggleLight = useDashboardStore((s) => s.toggleLight);
   const toggleSwitch = useDashboardStore((s) => s.toggleSwitch);
   const openEntityControl = useDashboardStore((s) => s.openEntityControl);
@@ -114,6 +116,23 @@ export function Floorplan2DViewport({ activeFloorId }: ViewportSlotProps) {
   const listenersAttachedRef = useRef(false);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressPointerIdRef = useRef<number | null>(null);
+  const assetRetryCountRef = useRef<Map<string, number>>(new Map());
+
+  const handleAssetLoad = useCallback((assetPath: string) => {
+    assetRetryCountRef.current.delete(assetPath);
+  }, []);
+
+  const handleAssetError = useCallback(
+    (assetPath: string) => {
+      const attempts = assetRetryCountRef.current.get(assetPath) ?? 0;
+      if (attempts >= MAX_ASSET_SIGN_RETRIES) {
+        return;
+      }
+      assetRetryCountRef.current.set(assetPath, attempts + 1);
+      void refreshAssetUrls({ force: true }).catch(() => undefined);
+    },
+    [refreshAssetUrls],
+  );
 
   const cancelLongPress = useCallback(() => {
     if (longPressTimerRef.current !== null) {
@@ -563,6 +582,8 @@ export function Floorplan2DViewport({ activeFloorId }: ViewportSlotProps) {
               decoding="async"
               draggable={false}
               className={styles.baseImage}
+              onLoad={() => handleAssetLoad(basePath)}
+              onError={() => handleAssetError(basePath)}
             />
 
             {activeOverlays.map((overlay) => {
@@ -586,6 +607,8 @@ export function Floorplan2DViewport({ activeFloorId }: ViewportSlotProps) {
                     mixBlendMode: blendMode as CSSProperties["mixBlendMode"],
                     opacity: String(opacity),
                   }}
+                  onLoad={() => handleAssetLoad(overlay.image)}
+                  onError={() => handleAssetError(overlay.image)}
                 />
               );
             })}

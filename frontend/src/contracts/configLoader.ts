@@ -7,4 +7,6 @@ export interface ConfigLoader {
   loadConfig(): Promise<DashboardConfig>;
   loadRawConfig?(): Promise<unknown>;
   resolveAssetUrl(relativePath: string): Promise<string> | string;
+  getRefreshIntervalMs?(): number;
+  invalidateAssetCache?(relativePath?: string): void;
 }
