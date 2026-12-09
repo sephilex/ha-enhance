@@ -1,15 +1,31 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
 import { FakeHaClient } from "../adapters/fakeHaClient";
 import type { ConfigLoader, HaEntityState } from "../contracts";
 import type { DashboardConfig, FloorOverlay } from "../schema/dashboardConfig";
+import { DashboardProvider } from "../state/DashboardContext";
+import { createDashboardStore } from "../state/createDashboardStore";
+import { Floorplan2DViewport } from "./Floorplan2DViewport";
 import {
   computeOverlayOpacity,
   computeOverlayPlacement,
   resolveOverlayBlendMode,
 } from "./floorplanOverlayGeometry";
+import {
+  DEFAULT_VIEWPORT_TRANSFORM,
+  DOUBLE_TAP_DELAY_MS,
+  DRAG_THRESHOLD_PX,
+  MAX_ZOOM_SCALE,
+  MIN_ZOOM_SCALE,
+  clampPan,
+  clampScale,
+  computePanTransform,
+  computePinchTransform,
+  distanceBetween,
+  midpointBetween,
+} from "./viewportGestures";
 
 function createViewportTestSetup(options?: {
   config?: DashboardConfig;
@@ -624,5 +640,436 @@ describe("Floorplan2DViewport — Cropped overlays & lazy floor unmounting (#6)"
     expect(nextOverlayImg).toHaveAttribute("loading", "lazy");
     expect(main.querySelector('[data-overlay-entity="light.test_first_lamp"]')).toBeNull();
     expect(screen.getByTestId("floorplan-stage").style.aspectRatio).toBe("1920 / 1080");
+  });
+});
+
+describe("Floorplan2DViewport — Local pinch-zoom, bounded pan & tap disambiguation (#9)", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+  it("computes clamped scale, bounded pan, and focal-preserving pinch geometry", () => {
+    expect(MIN_ZOOM_SCALE).toBe(1);
+    expect(MAX_ZOOM_SCALE).toBe(3.5);
+    expect(DRAG_THRESHOLD_PX).toBe(8);
+    expect(DOUBLE_TAP_DELAY_MS).toBe(300);
+    expect(DEFAULT_VIEWPORT_TRANSFORM).toEqual({ scale: 1, x: 0, y: 0 });
+
+    expect(clampScale(0.4)).toBe(1);
+    expect(clampScale(5)).toBe(3.5);
+    expect(clampScale(Number.NaN)).toBe(1);
+
+    expect(clampPan(-50, -50, 1, 800, 500)).toEqual({ x: 0, y: 0 });
+    expect(clampPan(40, 20, 2, 800, 500)).toEqual({ x: 0, y: 0 });
+    expect(clampPan(-950, -700, 2, 800, 500)).toEqual({ x: -800, y: -500 });
+
+    expect(distanceBetween({ x: 0, y: 0 }, { x: 3, y: 4 })).toBe(5);
+    expect(midpointBetween({ x: 100, y: 200 }, { x: 300, y: 400 })).toEqual({ x: 200, y: 300 });
+
+    const pinched = computePinchTransform({
+      transform: { scale: 1, x: 0, y: 0 },
+      prevDistance: 100,
+      nextDistance: 200,
+      prevMidpoint: { x: 400, y: 250 },
+      nextMidpoint: { x: 400, y: 250 },
+      stageRect: { left: 0, top: 0, width: 800, height: 500 },
+    });
+    expect(pinched).toEqual({ scale: 2, x: -400, y: -250 });
+
+    const panned = computePanTransform({
+      transform: pinched,
+      deltaX: -600,
+      deltaY: 400,
+      boundsWidth: 800,
+      boundsHeight: 500,
+    });
+    expect(panned).toEqual({ scale: 2, x: -800, y: 0 });
+  });
+
+  it("supports zoom controls, resets transform on floor switch, and keeps zoom/pan state out of Zustand store", async () => {
+    const user = userEvent.setup();
+    const { configLoader, haClient } = createViewportTestSetup();
+    const store = createDashboardStore(haClient, configLoader);
+    await store.getState().initialize();
+
+    function ConnectedViewportHost() {
+      return (
+        <DashboardProvider store={store} haClient={haClient}>
+          <Floorplan2DViewport
+            activeFloorId={store.getState().activeFloorId}
+            onSelectFloor={(id) => store.getState().setActiveFloor(id)}
+          />
+        </DashboardProvider>
+      );
+    }
+
+    const { rerender } = render(<ConnectedViewportHost />);
+
+    const transformLayer = screen.getByTestId("floorplan-transform-layer");
+    expect(transformLayer).toHaveAttribute("data-zoom-scale", "1");
+    expect(transformLayer).toHaveAttribute("data-pan-x", "0");
+    expect(transformLayer).toHaveAttribute("data-pan-y", "0");
+    expect(transformLayer.style.transformOrigin).toMatch(/^0(?:px)? 0(?:px)?$/);
+    expect(transformLayer.style.transform).toMatch(/^translate3d\(0px, 0px, 0(?:px)?\) scale\(1\)$/);
+
+    // Base image, overlay, and entity pins all reside inside the transform wrapper
+    const baseImg = screen.getByRole("img", { name: "Main Hall floorplan" });
+    const hallLampPin = screen.getByRole("button", { name: /Hall Lamp/i });
+    expect(transformLayer.contains(baseImg)).toBe(true);
+    expect(transformLayer.contains(hallLampPin)).toBe(true);
+
+    const zoomInBtn = screen.getByRole("button", { name: "Zoom in" });
+    const zoomOutBtn = screen.getByRole("button", { name: "Zoom out" });
+    const resetBtn = screen.getByRole("button", { name: "Reset view" });
+    expect(resetBtn).toBeDisabled();
+
+    await user.click(zoomInBtn);
+    const zoomedScale = Number(transformLayer.getAttribute("data-zoom-scale"));
+    expect(zoomedScale).toBeGreaterThan(1);
+    expect(resetBtn).toBeEnabled();
+
+    // Zoom in repeatedly clamps at MAX_ZOOM_SCALE (3.5)
+    for (let i = 0; i < 8; i += 1) {
+      await user.click(zoomInBtn);
+    }
+    expect(Number(transformLayer.getAttribute("data-zoom-scale"))).toBe(3.5);
+
+    // Zoom out decreases scale back down
+    await user.click(zoomOutBtn);
+    expect(Number(transformLayer.getAttribute("data-zoom-scale"))).toBeLessThan(3.5);
+
+    // Reset button returns to default (1, 0, 0)
+    await user.click(resetBtn);
+    expect(transformLayer).toHaveAttribute("data-zoom-scale", "1");
+    expect(transformLayer).toHaveAttribute("data-pan-x", "0");
+    expect(transformLayer).toHaveAttribute("data-pan-y", "0");
+    expect(resetBtn).toBeDisabled();
+
+    // Zoom in again, then switch floor -> transform resets to (1, 0, 0)
+    await user.click(zoomInBtn);
+    expect(Number(transformLayer.getAttribute("data-zoom-scale"))).toBeGreaterThan(1);
+
+    act(() => {
+      store.getState().setActiveFloor("loft");
+    });
+    rerender(
+      <DashboardProvider store={store} haClient={haClient}>
+        <Floorplan2DViewport
+          activeFloorId="loft"
+          onSelectFloor={(id) => store.getState().setActiveFloor(id)}
+        />
+      </DashboardProvider>,
+    );
+
+    const resetLayer = screen.getByTestId("floorplan-transform-layer");
+    expect(resetLayer).toHaveAttribute("data-zoom-scale", "1");
+    expect(resetLayer).toHaveAttribute("data-pan-x", "0");
+    expect(resetLayer).toHaveAttribute("data-pan-y", "0");
+
+    // Verify Zustand store remains strictly free of zoom/pan fields
+    const storeKeys = Object.keys(store.getState());
+    for (const forbidden of ["zoom", "scale", "panX", "panY", "transform"]) {
+      expect(storeKeys).not.toContain(forbidden);
+    }
+  });
+
+  it("pinch-zooms around midpoint clamped to [1, 3.5], prevents Safari gesturestart, and suppresses pin click after pinch", async () => {
+    const { configLoader, haClient } = createViewportTestSetup();
+    render(<App haClient={haClient} configLoader={configLoader} />);
+
+    await screen.findByRole("img", { name: "Main Hall floorplan" });
+    const main = screen.getByRole("main");
+    const stage = within(main).getByTestId("floorplan-stage");
+    const transformLayer = within(main).getByTestId("floorplan-transform-layer");
+    const hallLampPin = within(main).getByRole("button", { name: /Hall Lamp/i });
+
+    expect(stage).toHaveClass("stageFrame");
+
+    vi.spyOn(stage, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 1000,
+      bottom: 625,
+      width: 1000,
+      height: 625,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    const gestureStartEvent = new Event("gesturestart", { bubbles: true, cancelable: true });
+    stage.dispatchEvent(gestureStartEvent);
+    expect(gestureStartEvent.defaultPrevented).toBe(true);
+
+    // Two-finger pinch out from distance 200 to 400 -> scale 2
+    fireEvent.pointerDown(stage, { pointerId: 1, clientX: 400, clientY: 300, pointerType: "touch" });
+    fireEvent.pointerDown(stage, { pointerId: 2, clientX: 600, clientY: 300, pointerType: "touch" });
+    fireEvent.pointerMove(window, { pointerId: 2, clientX: 800, clientY: 300, pointerType: "touch" });
+
+    expect(Number(transformLayer.getAttribute("data-zoom-scale"))).toBe(2);
+    expect(Number(transformLayer.getAttribute("data-pan-x"))).toBe(-400);
+    expect(Number(transformLayer.getAttribute("data-pan-y"))).toBe(-300);
+
+    // Overshoot pinch out -> clamped to MAX_ZOOM_SCALE (3.5)
+    fireEvent.pointerMove(window, { pointerId: 2, clientX: 1800, clientY: 300, pointerType: "touch" });
+    expect(Number(transformLayer.getAttribute("data-zoom-scale"))).toBe(3.5);
+
+    // Pinch back in below 1x -> clamped to MIN_ZOOM_SCALE (1) and pan (0, 0)
+    fireEvent.pointerMove(window, { pointerId: 2, clientX: 420, clientY: 300, pointerType: "touch" });
+    expect(Number(transformLayer.getAttribute("data-zoom-scale"))).toBe(1);
+    expect(Number(transformLayer.getAttribute("data-pan-x"))).toBe(0);
+    expect(Number(transformLayer.getAttribute("data-pan-y"))).toBe(0);
+
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: 400, clientY: 300, pointerType: "touch" });
+    fireEvent.pointerUp(window, { pointerId: 2, clientX: 420, clientY: 300, pointerType: "touch" });
+
+    // Pinch starting over a device pin suppresses synthetic click on release
+    haClient.clearServiceCalls();
+    fireEvent.pointerDown(hallLampPin, {
+      pointerId: 11,
+      clientX: 240,
+      clientY: 220,
+      pointerType: "touch",
+    });
+    fireEvent.pointerDown(hallLampPin, {
+      pointerId: 12,
+      clientX: 340,
+      clientY: 220,
+      pointerType: "touch",
+    });
+    fireEvent.pointerMove(window, {
+      pointerId: 12,
+      clientX: 440,
+      clientY: 220,
+      pointerType: "touch",
+    });
+    fireEvent.pointerUp(window, {
+      pointerId: 11,
+      clientX: 240,
+      clientY: 220,
+      pointerType: "touch",
+    });
+    fireEvent.pointerUp(window, {
+      pointerId: 12,
+      clientX: 440,
+      clientY: 220,
+      pointerType: "touch",
+    });
+    fireEvent.click(hallLampPin);
+
+    expect(Number(transformLayer.getAttribute("data-zoom-scale"))).toBe(2);
+    expect(haClient.getServiceCalls()).toEqual([]);
+  });
+
+  it("pans bounded within stage dimensions, suppresses drag clicks over pins, and clears stale suppression on fresh pointerdown", async () => {
+    const user = userEvent.setup();
+    const { configLoader, haClient } = createViewportTestSetup();
+    render(<App haClient={haClient} configLoader={configLoader} />);
+
+    await screen.findByRole("img", { name: "Main Hall floorplan" });
+    const main = screen.getByRole("main");
+    const stage = within(main).getByTestId("floorplan-stage");
+    const transformLayer = within(main).getByTestId("floorplan-transform-layer");
+    const hallLampPin = within(main).getByRole("button", { name: /Hall Lamp/i });
+
+    vi.spyOn(stage, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 1000,
+      bottom: 625,
+      width: 1000,
+      height: 625,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    // At scale === 1, dragging > 8px starting on a pin suppresses click and does not pan
+    fireEvent.pointerDown(hallLampPin, {
+      pointerId: 1,
+      clientX: 250,
+      clientY: 200,
+      pointerType: "touch",
+    });
+    fireEvent.pointerMove(window, {
+      pointerId: 1,
+      clientX: 270,
+      clientY: 200,
+      pointerType: "touch",
+    });
+    fireEvent.pointerUp(window, {
+      pointerId: 1,
+      clientX: 270,
+      clientY: 200,
+      pointerType: "touch",
+    });
+    fireEvent.click(hallLampPin);
+
+    expect(haClient.getServiceCalls()).toEqual([]);
+    expect(Number(transformLayer.getAttribute("data-pan-x"))).toBe(0);
+    expect(Number(transformLayer.getAttribute("data-pan-y"))).toBe(0);
+
+    // Drag without synthetic click following pointerup -> next fresh tap still toggles cleanly
+    fireEvent.pointerDown(hallLampPin, {
+      pointerId: 2,
+      clientX: 250,
+      clientY: 200,
+      pointerType: "touch",
+    });
+    fireEvent.pointerMove(window, {
+      pointerId: 2,
+      clientX: 280,
+      clientY: 200,
+      pointerType: "touch",
+    });
+    fireEvent.pointerUp(window, {
+      pointerId: 2,
+      clientX: 280,
+      clientY: 200,
+      pointerType: "touch",
+    });
+
+    // Fresh stationary tap (pointerdown -> pointerup -> click) MUST NOT be eaten by stale flag
+    fireEvent.pointerDown(hallLampPin, {
+      pointerId: 3,
+      clientX: 250,
+      clientY: 200,
+      pointerType: "touch",
+    });
+    fireEvent.pointerMove(window, {
+      pointerId: 3,
+      clientX: 253,
+      clientY: 202,
+      pointerType: "touch",
+    });
+    fireEvent.pointerUp(window, {
+      pointerId: 3,
+      clientX: 253,
+      clientY: 202,
+      pointerType: "touch",
+    });
+    fireEvent.click(hallLampPin);
+
+    expect(haClient.getServiceCalls()).toHaveLength(1);
+    haClient.clearServiceCalls();
+
+    // Non-primary mouse button is ignored
+    fireEvent.pointerDown(hallLampPin, {
+      pointerId: 4,
+      clientX: 250,
+      clientY: 200,
+      pointerType: "mouse",
+      button: 2,
+    });
+    fireEvent.pointerMove(window, {
+      pointerId: 4,
+      clientX: 300,
+      clientY: 200,
+      pointerType: "mouse",
+    });
+    fireEvent.pointerUp(window, {
+      pointerId: 4,
+      clientX: 300,
+      clientY: 200,
+      pointerType: "mouse",
+    });
+
+    // Zoom in twice (1 -> 2.0) and test bounded single-finger pan
+    const zoomInBtn = within(main).getByRole("button", { name: "Zoom in" });
+    await user.click(zoomInBtn);
+    await user.click(zoomInBtn);
+    expect(Number(transformLayer.getAttribute("data-zoom-scale"))).toBe(2);
+    // Centered at (500, 312.5) at 2x -> pan is (-500, -312.5)
+    expect(Number(transformLayer.getAttribute("data-pan-x"))).toBe(-500);
+    expect(Number(transformLayer.getAttribute("data-pan-y"))).toBe(-312.5);
+
+    // Pan left/up beyond max negative bound [-1000, -625] -> clamped to [-1000, -625]
+    fireEvent.pointerDown(stage, {
+      pointerId: 5,
+      clientX: 700,
+      clientY: 500,
+      pointerType: "touch",
+    });
+    fireEvent.pointerMove(window, {
+      pointerId: 5,
+      clientX: 0,
+      clientY: 0,
+      pointerType: "touch",
+    });
+    expect(Number(transformLayer.getAttribute("data-pan-x"))).toBe(-1000);
+    expect(Number(transformLayer.getAttribute("data-pan-y"))).toBe(-625);
+
+    // Pan right/down beyond 0 -> clamped to (0, 0)
+    fireEvent.pointerMove(window, {
+      pointerId: 5,
+      clientX: 2000,
+      clientY: 2000,
+      pointerType: "touch",
+    });
+    expect(Number(transformLayer.getAttribute("data-pan-x"))).toBe(0);
+    expect(Number(transformLayer.getAttribute("data-pan-y"))).toBe(0);
+
+    fireEvent.pointerUp(window, {
+      pointerId: 5,
+      clientX: 2000,
+      clientY: 2000,
+      pointerType: "touch",
+    });
+    expect(haClient.getServiceCalls()).toEqual([]);
+  });
+
+  it("toggles pin twice on rapid double-click without resetting zoom, and resets on stage background double-tap", async () => {
+    const user = userEvent.setup();
+    const { configLoader, haClient } = createViewportTestSetup();
+    render(<App haClient={haClient} configLoader={configLoader} />);
+
+    const baseImg = await screen.findByRole("img", { name: "Main Hall floorplan" });
+    const main = screen.getByRole("main");
+    const stage = within(main).getByTestId("floorplan-stage");
+    const transformLayer = within(main).getByTestId("floorplan-transform-layer");
+    const hallLampPin = within(main).getByRole("button", { name: /Hall Lamp/i });
+    const zoomInBtn = within(main).getByRole("button", { name: "Zoom in" });
+
+    vi.spyOn(stage, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 1000,
+      bottom: 625,
+      width: 1000,
+      height: 625,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    // Zoom in to 2.0x
+    await user.click(zoomInBtn);
+    await user.click(zoomInBtn);
+    expect(Number(transformLayer.getAttribute("data-zoom-scale"))).toBe(2);
+
+    // Rapid double-click on pin toggles twice and preserves 2.0x zoom
+    await user.dblClick(hallLampPin);
+    expect(haClient.getServiceCalls()).toHaveLength(2);
+    expect(Number(transformLayer.getAttribute("data-zoom-scale"))).toBe(2);
+
+    // Two taps on stage background > DOUBLE_TAP_DELAY_MS (300ms) apart do NOT reset zoom
+    let nowMs = 1000;
+    vi.spyOn(Date, "now").mockImplementation(() => nowMs);
+
+    fireEvent.pointerDown(baseImg, { pointerId: 1, clientX: 500, clientY: 300, pointerType: "touch" });
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: 500, clientY: 300, pointerType: "touch" });
+
+    nowMs = 1350; // 350ms > 300ms
+    fireEvent.pointerDown(baseImg, { pointerId: 2, clientX: 500, clientY: 300, pointerType: "touch" });
+    fireEvent.pointerUp(window, { pointerId: 2, clientX: 500, clientY: 300, pointerType: "touch" });
+    expect(Number(transformLayer.getAttribute("data-zoom-scale"))).toBe(2);
+
+    // Rapid second tap within 300ms on stage background resets transform to (1, 0, 0)
+    nowMs = 1550; // 200ms <= 300ms after 1350ms
+    fireEvent.pointerDown(baseImg, { pointerId: 3, clientX: 500, clientY: 300, pointerType: "touch" });
+    fireEvent.pointerUp(window, { pointerId: 3, clientX: 500, clientY: 300, pointerType: "touch" });
+
+    expect(transformLayer).toHaveAttribute("data-zoom-scale", "1");
+    expect(transformLayer).toHaveAttribute("data-pan-x", "0");
+    expect(transformLayer).toHaveAttribute("data-pan-y", "0");
   });
 });
