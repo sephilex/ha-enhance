@@ -79,10 +79,15 @@ class HaEnhanceEntrypointView(HomeAssistantView):
     name = "ha_enhance:entrypoint"
     requires_auth = False
 
-    async def get(self, request: web.Request) -> web.StreamResponse:
+    async def get(
+        self,
+        request: web.Request,
+        asset_path: str | None = None,
+    ) -> web.StreamResponse:
         hass = request.app[KEY_HASS]
         www_dir: Path = hass.data[DOMAIN]["www_dir"]
-        asset_path = request.match_info.get("asset_path")
+        if asset_path is None:
+            asset_path = request.match_info.get("asset_path")
 
         if asset_path is None:
             target_rel = "index.html"
@@ -262,17 +267,23 @@ class HaEnhanceAssetView(HomeAssistantView):
     name = "ha_enhance:asset"
     requires_auth = True
 
-    async def get(self, request: web.Request) -> web.StreamResponse:
+    async def get(
+        self,
+        request: web.Request,
+        asset_path: str | None = None,
+    ) -> web.StreamResponse:
         hass = request.app[KEY_HASS]
         config_dir: Path = hass.data[DOMAIN][CONF_CONFIG_DIR]
-        asset_path = request.match_info.get("asset_path", "")
+        resolved_asset_path = (
+            asset_path if asset_path is not None else request.match_info.get("asset_path", "")
+        )
 
         try:
             resolved = await hass.async_add_executor_job(
                 functools.partial(
                     resolve_safe_file,
                     config_dir,
-                    asset_path,
+                    resolved_asset_path,
                     raw_request_path=request.raw_path,
                     route_prefix=ROUTE_ASSETS_PREFIX,
                     allowed_extensions=ALLOWED_ASSET_EXTENSIONS,
@@ -300,5 +311,9 @@ class HaEnhanceAssetView(HomeAssistantView):
             },
         )
 
-    async def head(self, request: web.Request) -> web.StreamResponse:
-        return await self.get(request)
+    async def head(
+        self,
+        request: web.Request,
+        asset_path: str | None = None,
+    ) -> web.StreamResponse:
+        return await self.get(request, asset_path=asset_path)
