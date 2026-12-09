@@ -12,6 +12,7 @@ import {
   computeOptimisticPatch,
   doesStateConfirmOverride,
   isStaleEntityUpdate,
+  matchesOptimisticExpectation,
   resolveDomainTimeoutMs,
 } from "./optimisticEngine";
 
@@ -910,6 +911,214 @@ describe("Optimistic Override Engine (#7)", () => {
       });
 
       expect(store.getState().pendingEntityIds["script.demo_night"]).toBeUndefined();
+    } finally {
+      dispose();
+    }
+  });
+
+  it("applies numeric HA rounding/conversion tolerances in matchesOptimisticExpectation and rejects out-of-tolerance values", () => {
+    // Brightness: <= 3
+    expect(
+      matchesOptimisticExpectation(
+        { entity_id: "light.demo_living_ceiling", state: "on", attributes: { brightness: 161 } },
+        "on",
+        { brightness: 160 },
+      ),
+    ).toBe(true);
+    expect(
+      matchesOptimisticExpectation(
+        { entity_id: "light.demo_living_ceiling", state: "on", attributes: { brightness: 170 } },
+        "on",
+        { brightness: 160 },
+      ),
+    ).toBe(false);
+
+    // Color temp kelvin: mired diff <= 1.5 when both > 0
+    expect(
+      matchesOptimisticExpectation(
+        { entity_id: "light.demo_living_ceiling", state: "on", attributes: { color_temp_kelvin: 5102 } },
+        "on",
+        { color_temp_kelvin: 5100 },
+      ),
+    ).toBe(true);
+    expect(
+      matchesOptimisticExpectation(
+        { entity_id: "light.demo_living_ceiling", state: "on", attributes: { color_temp_kelvin: 4000 } },
+        "on",
+        { color_temp_kelvin: 5100 },
+      ),
+    ).toBe(false);
+
+    // Cover position: <= 2
+    expect(
+      matchesOptimisticExpectation(
+        { entity_id: "cover.demo_living_blinds", state: "open", attributes: { current_position: 39 } },
+        "open",
+        { current_position: 40 },
+      ),
+    ).toBe(true);
+    expect(
+      matchesOptimisticExpectation(
+        { entity_id: "cover.demo_living_blinds", state: "open", attributes: { current_position: 50 } },
+        "open",
+        { current_position: 40 },
+      ),
+    ).toBe(false);
+
+    // Climate temperature & dual setpoints: max(0.25, step / 2)
+    expect(
+      matchesOptimisticExpectation(
+        { entity_id: "climate.demo_living_ac", state: "cool", attributes: { temperature: 22.2 } },
+        "cool",
+        { temperature: 22 },
+      ),
+    ).toBe(true);
+    expect(
+      matchesOptimisticExpectation(
+        {
+          entity_id: "climate.demo_living_ac",
+          state: "heat_cool",
+          attributes: { target_temp_low: 19.5, target_temp_high: 24.5, target_temp_step: 1 },
+        },
+        "heat_cool",
+        { target_temp_low: 19, target_temp_high: 25 },
+      ),
+    ).toBe(true);
+    expect(
+      matchesOptimisticExpectation(
+        { entity_id: "climate.demo_living_ac", state: "cool", attributes: { temperature: 24 } },
+        "cool",
+        { temperature: 22 },
+      ),
+    ).toBe(false);
+
+    // Non-numeric attributes remain exact
+    expect(
+      matchesOptimisticExpectation(
+        { entity_id: "climate.demo_living_ac", state: "cool", attributes: { fan_mode: "low" } },
+        "cool",
+        { fan_mode: "high" },
+      ),
+    ).toBe(false);
+  });
+
+  it("confirms in-tolerance HA updates without timeout toast and rolls back out-of-tolerance updates on timeout", async () => {
+    vi.useFakeTimers();
+    const { configLoader, haClient } = createTestDashboard({ autoApply: false });
+    haClient.setDeferredServiceCalls(true);
+
+    const store = createDashboardStore(haClient, configLoader);
+    const dispose = await store.getState().initialize();
+
+    try {
+      // 1) In-tolerance confirmations across light brightness/CCT, cover position, and climate temp
+      await act(async () => {
+        void store.getState().callEntityService("light.demo_living_ceiling", {
+          domain: "light",
+          service: "turn_on",
+          serviceData: { brightness: 160, color_temp_kelvin: 5100 },
+          target: { entity_id: "light.demo_living_ceiling" },
+        });
+        void store.getState().callEntityService("cover.demo_living_blinds", {
+          domain: "cover",
+          service: "set_cover_position",
+          serviceData: { position: 40 },
+          target: { entity_id: "cover.demo_living_blinds" },
+        });
+        void store.getState().callEntityService("climate.demo_living_ac", {
+          domain: "climate",
+          service: "set_temperature",
+          serviceData: { temperature: 22 },
+          target: { entity_id: "climate.demo_living_ac" },
+        });
+      });
+
+      act(() => {
+        haClient.setEntityState("light.demo_living_ceiling", {
+          entity_id: "light.demo_living_ceiling",
+          state: "on",
+          attributes: { brightness: 161, color_temp_kelvin: 5102 },
+          last_updated: "2026-12-09T11:00:00.000Z",
+        });
+        haClient.setEntityState("cover.demo_living_blinds", {
+          entity_id: "cover.demo_living_blinds",
+          state: "open",
+          attributes: { current_position: 39 },
+          last_updated: "2026-12-09T11:00:00.000Z",
+        });
+        haClient.setEntityState("climate.demo_living_ac", {
+          entity_id: "climate.demo_living_ac",
+          state: "cool",
+          attributes: { temperature: 22.2 },
+          last_updated: "2026-12-09T11:00:00.000Z",
+        });
+      });
+
+      expect(store.getState().pendingEntityIds["light.demo_living_ceiling"]).toBeUndefined();
+      expect(store.getState().pendingEntityIds["cover.demo_living_blinds"]).toBeUndefined();
+      expect(store.getState().pendingEntityIds["climate.demo_living_ac"]).toBeUndefined();
+      expect(store.getState().toasts).toEqual([]);
+
+      // 2) Out-of-tolerance values stay pending and roll back on domain timeout
+      await act(async () => {
+        void store.getState().callEntityService("light.demo_living_ceiling", {
+          domain: "light",
+          service: "turn_on",
+          serviceData: { brightness: 160 },
+          target: { entity_id: "light.demo_living_ceiling" },
+        });
+        void store.getState().callEntityService("cover.demo_living_blinds", {
+          domain: "cover",
+          service: "set_cover_position",
+          serviceData: { position: 40 },
+          target: { entity_id: "cover.demo_living_blinds" },
+        });
+        void store.getState().callEntityService("climate.demo_living_ac", {
+          domain: "climate",
+          service: "set_temperature",
+          serviceData: { temperature: 22 },
+          target: { entity_id: "climate.demo_living_ac" },
+        });
+      });
+
+      act(() => {
+        haClient.injectStates({
+          "light.demo_living_ceiling": {
+            entity_id: "light.demo_living_ceiling",
+            state: "on",
+            attributes: { brightness: 170, color_temp_kelvin: 5102 },
+            last_updated: "2026-12-09T11:01:00.000Z",
+          },
+          "cover.demo_living_blinds": {
+            entity_id: "cover.demo_living_blinds",
+            state: "open",
+            attributes: { current_position: 50 },
+            last_updated: "2026-12-09T11:01:00.000Z",
+          },
+          "climate.demo_living_ac": {
+            entity_id: "climate.demo_living_ac",
+            state: "cool",
+            attributes: { temperature: 24 },
+            last_updated: "2026-12-09T11:01:00.000Z",
+          },
+        });
+      });
+
+      expect(store.getState().pendingEntityIds["light.demo_living_ceiling"]).toBe(true);
+      expect(store.getState().pendingEntityIds["cover.demo_living_blinds"]).toBe(true);
+      expect(store.getState().pendingEntityIds["climate.demo_living_ac"]).toBe(true);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(15000);
+      });
+
+      expect(store.getState().pendingEntityIds["light.demo_living_ceiling"]).toBeUndefined();
+      expect(store.getState().pendingEntityIds["cover.demo_living_blinds"]).toBeUndefined();
+      expect(store.getState().pendingEntityIds["climate.demo_living_ac"]).toBeUndefined();
+      expect(store.getState().entities["light.demo_living_ceiling"]?.attributes.brightness).toBe(170);
+      expect(store.getState().entities["cover.demo_living_blinds"]?.attributes.current_position).toBe(50);
+      expect(store.getState().entities["climate.demo_living_ac"]?.attributes.temperature).toBe(24);
+      expect(store.getState().toasts.length).toBeGreaterThanOrEqual(3);
     } finally {
       dispose();
     }

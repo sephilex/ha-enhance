@@ -2,13 +2,9 @@ import type { ReactNode } from "react";
 import type { ConnectionStatus, HaEntityState } from "../contracts";
 import { getEntityHealthStatus } from "../diagnostics/missingEntities";
 import { getDiagnosticsMessages } from "../i18n/messages";
-import type {
-  DashboardConfig,
-  EntityBinding,
-  FloorConfig,
-  SummaryWidget,
-} from "../schema/dashboardConfig";
+import type { SummaryWidget } from "../schema/dashboardConfig";
 import { useDashboardStore } from "../state/DashboardContext";
+import { resolveActiveFloorState, type ActiveFloorState } from "../state/selectors";
 import { FloorEnvironmentSummary, hasVisibleFloorEnvironment } from "./FloorEnvironmentSummary";
 import { LightSummaryControls } from "./LightSummaryControls";
 import topBarStyles from "./PortraitTopBar.module.css";
@@ -47,29 +43,7 @@ function formatSummaryValue(widget: SummaryWidget, entityState: HaEntityState | 
   return widget.unit ? `${entityState.state}${widget.unit}` : entityState.state;
 }
 
-export interface ActiveFloorState {
-  floors: FloorConfig[];
-  activeFloor: FloorConfig | null;
-  floorEntities: EntityBinding[];
-}
-
-/**
- * Resolve sorted floors, active floor, and active floor entity bindings from dashboard config.
- */
-export function resolveActiveFloorState(
-  config: DashboardConfig | null,
-  activeFloorId: string | null,
-): ActiveFloorState {
-  if (!config) {
-    return { floors: [], activeFloor: null, floorEntities: [] };
-  }
-  const floors = [...config.floors].sort((a, b) => a.order - b.order);
-  const activeFloor = floors.find((floor) => floor.id === activeFloorId) ?? floors[0] ?? null;
-  const floorEntities = activeFloor
-    ? config.entities.filter((entity) => entity.floorId === activeFloor.id)
-    : [];
-  return { floors, activeFloor, floorEntities };
-}
+export { resolveActiveFloorState, type ActiveFloorState };
 
 export interface ConnectionStatusPillProps {
   className?: string;

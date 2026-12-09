@@ -328,6 +328,46 @@ export function isStaleEntityUpdate(
   return incomingTs < existingTs;
 }
 
+function doesAttributeMatch(
+  key: string,
+  actual: unknown,
+  expected: unknown,
+  attributes: Record<string, unknown> | undefined,
+): boolean {
+  if (
+    typeof actual !== "number" ||
+    typeof expected !== "number" ||
+    !Number.isFinite(actual) ||
+    !Number.isFinite(expected)
+  ) {
+    return Object.is(actual, expected);
+  }
+
+  switch (key) {
+    case "brightness":
+      return Math.abs(actual - expected) <= 3;
+    case "color_temp_kelvin":
+      if (actual > 0 && expected > 0) {
+        return Math.abs(1_000_000 / actual - 1_000_000 / expected) <= 1.5;
+      }
+      return Object.is(actual, expected);
+    case "current_position":
+      return Math.abs(actual - expected) <= 2;
+    case "temperature":
+    case "target_temp_low":
+    case "target_temp_high": {
+      const step =
+        typeof attributes?.target_temp_step === "number" && attributes.target_temp_step > 0
+          ? attributes.target_temp_step
+          : 0.5;
+      const tolerance = Math.max(0.25, step / 2);
+      return Math.abs(actual - expected) <= tolerance;
+    }
+    default:
+      return Object.is(actual, expected);
+  }
+}
+
 /**
  * Check whether an entity snapshot matches the expected state and attributes of an optimistic entry.
  */
@@ -343,7 +383,7 @@ export function matchesOptimisticExpectation(
     return false;
   }
   for (const [key, value] of Object.entries(expectedAttributes)) {
-    if (!Object.is(candidate.attributes[key], value)) {
+    if (!doesAttributeMatch(key, candidate.attributes[key], value, candidate.attributes)) {
       return false;
     }
   }
@@ -366,7 +406,12 @@ export function doesStateConfirmOverride(
     entry.expectedState !== null &&
     entry.previousConfirmedState === entry.expectedState &&
     Object.entries(entry.expectedAttributes).every(([key, value]) =>
-      Object.is(entry.previousConfirmedAttributes?.[key], value),
+      doesAttributeMatch(
+        key,
+        entry.previousConfirmedAttributes?.[key],
+        value,
+        entry.previousConfirmedAttributes,
+      ),
     );
 
   const observedIntermediate =

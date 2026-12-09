@@ -2,7 +2,7 @@ import type { HaEntityState } from "../contracts";
 import type { FloorEnvironment } from "../schema/dashboardConfig";
 import { useDashboardStore } from "../state/DashboardContext";
 import { isGenericOccupancyEntity, isOccupancyActive } from "../state/entityHelpers";
-import { resolveActiveFloorState } from "./ShellSections";
+import { resolveActiveFloorState } from "../state/selectors";
 import styles from "./SummaryTiles.module.css";
 
 /**

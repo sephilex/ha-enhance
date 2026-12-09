@@ -1,4 +1,5 @@
 import { useDashboardStore } from "../state/DashboardContext";
+import { resolveActiveFloorState } from "../state/selectors";
 import styles from "./LightSummaryControls.module.css";
 
 /**
@@ -15,9 +16,7 @@ export function LightSummaryControls() {
     return null;
   }
 
-  const sortedFloors = [...config.floors].sort((a, b) => a.order - b.order);
-  const activeFloor =
-    sortedFloors.find((floor) => floor.id === activeFloorId) ?? sortedFloors[0] ?? null;
+  const { activeFloor } = resolveActiveFloorState(config, activeFloorId);
 
   const allLights = config.entities.filter((entity) => entity.kind === "light");
   const floorLights = activeFloor

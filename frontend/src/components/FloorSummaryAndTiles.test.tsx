@@ -333,7 +333,7 @@ describe("Schema v1 & Tolerant Config for Floor Environment and Quick Tiles (#13
     const floors = raw.floors as Array<Record<string, unknown>>;
     floors[0].environment = {
       temperatureEntityId: "",
-      unexpectedVendorKey: "aqara_private",
+      unexpectedVendorKey: "vendor_private",
     };
     floors[0].quickTiles = [
       ...(floors[0].quickTiles as Array<Record<string, unknown>>),

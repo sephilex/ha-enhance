@@ -61,11 +61,14 @@ export function ClimateControlPanel({ entityId }: ClimateControlPanelProps) {
 
   const hasDualSetpointFlag =
     hasSupportedFeatures && (supportedFeatures & CLIMATE_FEATURE_TARGET_TEMPERATURE_RANGE) !== 0;
-  const hasDualAttributesWithoutSingle =
-    typeof attrs.target_temp_low === "number" &&
-    typeof attrs.target_temp_high === "number" &&
-    typeof attrs.temperature !== "number";
-  const isDualSetpoint = hasDualSetpointFlag || hasDualAttributesWithoutSingle;
+  let isDualSetpoint = false;
+  if (typeof attrs.temperature === "number") {
+    isDualSetpoint = false;
+  } else if (typeof attrs.target_temp_low === "number" && typeof attrs.target_temp_high === "number") {
+    isDualSetpoint = true;
+  } else if (hasDualSetpointFlag && haState?.state === "heat_cool") {
+    isDualSetpoint = true;
+  }
 
   const confirmedTemp = typeof attrs.temperature === "number" ? attrs.temperature : 22;
   const displayedTemp = draftTemp ?? confirmedTemp;

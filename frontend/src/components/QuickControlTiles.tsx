@@ -5,7 +5,7 @@ import { getDiagnosticsMessages } from "../i18n/messages";
 import type { QuickTileConfig } from "../schema/dashboardConfig";
 import { useDashboardStore } from "../state/DashboardContext";
 import { isQuickTileActiveState } from "../state/entityHelpers";
-import { resolveActiveFloorState } from "./ShellSections";
+import { resolveActiveFloorState } from "../state/selectors";
 import styles from "./SummaryTiles.module.css";
 
 const TRIGGER_FEEDBACK_MS = 1800;

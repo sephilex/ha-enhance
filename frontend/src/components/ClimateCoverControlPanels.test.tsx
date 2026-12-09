@@ -328,6 +328,84 @@ describe("ClimateControlPanel & CoverControlPanel (#12)", () => {
       }
     });
 
+    it("prefers attribute-first single setpoint when supported_features has both bit 1 and bit 2 in cool mode and switches to dual setpoint in heat_cool mode", async () => {
+      vi.useFakeTimers();
+      const { haClient, store } = createTestSetup({
+        stateOverrides: {
+          "climate.demo_living_ac": {
+            entity_id: "climate.demo_living_ac",
+            state: "cool",
+            attributes: {
+              friendly_name: "Living AC",
+              supported_features: 3, // TARGET_TEMPERATURE (1) | TARGET_TEMPERATURE_RANGE (2)
+              current_temperature: 25,
+              temperature: 24,
+              target_temp_low: null,
+              target_temp_high: null,
+              min_temp: 16,
+              max_temp: 30,
+              hvac_modes: ["off", "cool", "heat", "heat_cool"],
+            },
+          },
+        },
+      });
+      const dispose = await store.getState().initialize();
+
+      try {
+        render(
+          <DashboardProvider store={store} haClient={haClient}>
+            <ClimateControlPanel entityId="climate.demo_living_ac" />
+          </DashboardProvider>,
+        );
+
+        // Single setpoint controls are rendered despite bit 2 being present in supported_features
+        expect(screen.getByRole("button", { name: "Cooler (-1°C)" })).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Warmer (+1°C)" })).toBeInTheDocument();
+        const singleSlider = screen.getByRole("slider", { name: /Target Temperature/i });
+        expect(singleSlider).toHaveValue("24");
+        expect(screen.queryByRole("slider", { name: /Low Target Temperature/i })).not.toBeInTheDocument();
+
+        fireEvent.change(singleSlider, { target: { value: "21" } });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(250);
+        });
+        expect(haClient.getServiceCalls()).toEqual([
+          {
+            domain: "climate",
+            service: "set_temperature",
+            serviceData: { temperature: 21 },
+            target: { entity_id: "climate.demo_living_ac" },
+          },
+        ]);
+
+        // Switching entity to heat_cool with target_temp_low/high and temperature: null switches to dual-setpoint
+        act(() => {
+          haClient.setEntityState("climate.demo_living_ac", {
+            entity_id: "climate.demo_living_ac",
+            state: "heat_cool",
+            attributes: {
+              friendly_name: "Living AC",
+              supported_features: 3,
+              current_temperature: 22,
+              temperature: null,
+              target_temp_low: 19,
+              target_temp_high: 25,
+              min_temp: 16,
+              max_temp: 30,
+              hvac_modes: ["off", "cool", "heat", "heat_cool"],
+            },
+            last_updated: new Date(Date.now() + 1000).toISOString(),
+          });
+        });
+
+        expect(screen.queryByRole("button", { name: "Cooler (-1°C)" })).not.toBeInTheDocument();
+        expect(screen.getByRole("slider", { name: /Low Target Temperature/i })).toHaveValue("19");
+        expect(screen.getByRole("slider", { name: /High Target Temperature/i })).toHaveValue("25");
+      } finally {
+        dispose();
+      }
+    });
+
     it("gates fan mode controls strictly on capability and non-empty fan_modes", async () => {
       // Case 1: supported_features & 8 WITHOUT fan_modes -> hidden
       const setupNoModes = createTestSetup({
