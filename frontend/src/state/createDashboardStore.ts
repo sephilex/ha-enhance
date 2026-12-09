@@ -14,6 +14,11 @@ import {
   type Locale,
 } from "../i18n/messages";
 import type { DashboardConfig, FloorConfig } from "../schema/dashboardConfig";
+import {
+  parseDashboardConfigTolerant,
+  type ConfigDiagnosticIssue,
+  type SchemaVersionWarning,
+} from "../schema/tolerantConfig";
 import { resolveEntityKind } from "./entityHelpers";
 import {
   computeOptimisticPatch,
@@ -79,11 +84,18 @@ export interface DashboardStoreState {
   toasts: ToastNotification[];
   locale: Locale;
   assetUrls: Record<string, string>;
+  configDiagnostics: ConfigDiagnosticIssue[];
+  schemaVersionWarning: SchemaVersionWarning | null;
+  hasEntitySnapshot: boolean;
+  diagnosticsOpen: boolean;
 
   initialize: () => Promise<() => void>;
   setActiveFloor: (floorId: string) => void;
   openEntityControl: (entityId: string, mode?: ModalMode) => void;
   closeEntityControl: () => void;
+  openDiagnostics: () => void;
+  closeDiagnostics: () => void;
+  toggleDiagnostics: () => void;
   toggleLight: (entityId: string) => Promise<void>;
   toggleSwitch: (entityId: string) => Promise<void>;
   callEntityService: (entityId: string, params: CallServiceParams) => Promise<void>;
@@ -176,6 +188,8 @@ export function createDashboardStore(
   const pendingOperations = new Map<string, InternalPendingOp>();
   let opSeq = 0;
   let toastSeq = 0;
+  let rawConfigPayload: unknown;
+  let hasRawConfigPayload = false;
 
   const createToast = (
     entityId: string,
@@ -212,9 +226,19 @@ export function createDashboardStore(
     toasts: [],
     locale,
     assetUrls: {},
+    configDiagnostics: [],
+    schemaVersionWarning: null,
+    hasEntitySnapshot: false,
+    diagnosticsOpen: false,
 
     async initialize() {
-      set({ loading: true, error: null });
+      set({
+        loading: true,
+        error: null,
+        hasEntitySnapshot: false,
+        configDiagnostics: [],
+        schemaVersionWarning: null,
+      });
 
       const unsubEntities = haClient.subscribeEntities((incomingStates) => {
         const prevConfirmed = get().confirmedEntities;
@@ -249,6 +273,7 @@ export function createDashboardStore(
         }
 
         set({
+          hasEntitySnapshot: true,
           confirmedEntities: nextConfirmed,
           entities: projectEntities(nextConfirmed, extractOverrides(pendingOperations)),
           pendingEntityIds: buildPendingFlags(pendingOperations),
@@ -293,19 +318,46 @@ export function createDashboardStore(
 
       let active = true;
       try {
-        const config = await configLoader.loadConfig();
-        const assetPaths = collectFloorAssetPaths(config.floors);
-        const assetUrls = await resolveAllAssetUrls(configLoader, assetPaths);
-        await haClient.connect();
+        const rawPayload = configLoader.loadRawConfig
+          ? await configLoader.loadRawConfig()
+          : await configLoader.loadConfig();
 
         if (active) {
-          set({
-            config,
-            assetUrls,
-            activeFloorId: get().activeFloorId ?? pickDefaultFloorId(config),
-            loading: false,
-            error: null,
-          });
+          rawConfigPayload = rawPayload;
+          hasRawConfigPayload = true;
+          const parsed = parseDashboardConfigTolerant(rawPayload, get().locale);
+
+          if (parsed.config === null) {
+            set({
+              config: null,
+              configDiagnostics: parsed.issues,
+              schemaVersionWarning: parsed.schemaVersionWarning,
+              loading: false,
+              error:
+                parsed.schemaVersionWarning?.message ??
+                parsed.issues[0]?.message ??
+                "Invalid dashboard configuration",
+            });
+          } else {
+            const assetPaths = collectFloorAssetPaths(parsed.config.floors);
+            const assetUrls = await resolveAllAssetUrls(configLoader, assetPaths);
+            if (active) {
+              await haClient.connect();
+            }
+
+            if (active) {
+              set({
+                config: parsed.config,
+                configDiagnostics: parsed.issues,
+                schemaVersionWarning: parsed.schemaVersionWarning,
+                assetUrls,
+                hasEntitySnapshot: true,
+                activeFloorId: get().activeFloorId ?? pickDefaultFloorId(parsed.config),
+                loading: false,
+                error: null,
+              });
+            }
+          }
         }
       } catch (err) {
         if (active) {
@@ -349,6 +401,18 @@ export function createDashboardStore(
       set({ activeModal: null });
     },
 
+    openDiagnostics() {
+      set({ diagnosticsOpen: true });
+    },
+
+    closeDiagnostics() {
+      set({ diagnosticsOpen: false });
+    },
+
+    toggleDiagnostics() {
+      set((state) => ({ diagnosticsOpen: !state.diagnosticsOpen }));
+    },
+
     async toggleLight(entityId: string) {
       await get().callEntityService(entityId, {
         domain: "light",
@@ -372,9 +436,25 @@ export function createDashboardStore(
     },
 
     setLocale(nextLocale: Locale) {
-      if (get().locale !== nextLocale) {
-        set({ locale: nextLocale });
+      if (get().locale === nextLocale) {
+        return;
       }
+      if (hasRawConfigPayload) {
+        const reparsed = parseDashboardConfigTolerant(rawConfigPayload, nextLocale);
+        set((state) => ({
+          locale: nextLocale,
+          configDiagnostics: reparsed.issues,
+          schemaVersionWarning: reparsed.schemaVersionWarning,
+          error:
+            reparsed.config === null
+              ? (reparsed.schemaVersionWarning?.message ??
+                reparsed.issues[0]?.message ??
+                "Invalid dashboard configuration")
+              : state.error,
+        }));
+        return;
+      }
+      set({ locale: nextLocale });
     },
 
     async callEntityService(entityId: string, params: CallServiceParams) {
