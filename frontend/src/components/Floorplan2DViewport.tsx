@@ -1,8 +1,13 @@
 import type { CSSProperties } from "react";
 import type { HaEntityState, ViewportSlotProps } from "../contracts";
-import type { EntityBinding, FloorOverlay } from "../schema/dashboardConfig";
+import type { EntityBinding } from "../schema/dashboardConfig";
 import { useDashboardStore } from "../state/DashboardContext";
 import { isEntityActiveState } from "../state/entityHelpers";
+import {
+  computeOverlayOpacity,
+  computeOverlayPlacement,
+  resolveOverlayBlendMode,
+} from "./floorplanOverlayGeometry";
 import styles from "./Floorplan2DViewport.module.css";
 
 function formatPinState(entity: EntityBinding, haState: HaEntityState | undefined): string {
@@ -20,16 +25,6 @@ function formatPinState(entity: EntityBinding, haState: HaEntityState | undefine
   return haState.state === "on" ? "On" : haState.state === "off" ? "Off" : haState.state;
 }
 
-function getOverlayStyle(overlay: FloorOverlay): CSSProperties {
-  return {
-    left: `${(overlay.cropX / overlay.sourceWidth) * 100}%`,
-    top: `${(overlay.cropY / overlay.sourceHeight) * 100}%`,
-    width: `${(overlay.width / overlay.sourceWidth) * 100}%`,
-    height: `${(overlay.height / overlay.sourceHeight) * 100}%`,
-    mixBlendMode: (overlay.blendMode as CSSProperties["mixBlendMode"]) ?? "screen",
-  };
-}
-
 export function Floorplan2DViewport({ activeFloorId }: ViewportSlotProps) {
   const config = useDashboardStore((s) => s.config);
   const entities = useDashboardStore((s) => s.entities);
@@ -45,9 +40,8 @@ export function Floorplan2DViewport({ activeFloorId }: ViewportSlotProps) {
     return <div className={styles.emptyState}>Select a floor to view its floorplan.</div>;
   }
 
-  const baseSrc =
-    assetUrls[activeFloor.v2d.floorPlanImage ?? activeFloor.v2d.baseImage] ??
-    activeFloor.v2d.baseImage;
+  const basePath = activeFloor.v2d.floorPlanImage ?? activeFloor.v2d.baseImage;
+  const baseSrc = assetUrls[basePath] ?? basePath;
 
   const floorEntities = config.entities.filter(
     (entity) => entity.floorId === activeFloor.id && entity.views?.v2d,
@@ -79,28 +73,48 @@ export function Floorplan2DViewport({ activeFloorId }: ViewportSlotProps) {
       </div>
 
       <div
+        data-testid="floorplan-stage"
         className={styles.stageFrame}
         style={{ aspectRatio: `${activeFloor.v2d.sourceWidth} / ${activeFloor.v2d.sourceHeight}` }}
       >
-        <img
-          src={baseSrc}
-          alt={`${activeFloor.name} floorplan`}
-          width={activeFloor.v2d.sourceWidth}
-          height={activeFloor.v2d.sourceHeight}
-          className={styles.baseImage}
-        />
-
-        {activeOverlays.map((overlay) => (
+        <div className={styles.compositeLayer} style={{ isolation: "isolate" }}>
           <img
-            key={overlay.id}
-            src={assetUrls[overlay.image] ?? overlay.image}
-            alt=""
-            aria-hidden="true"
-            data-overlay-entity={overlay.entityId}
-            className={styles.overlayLayer}
-            style={getOverlayStyle(overlay)}
+            key={activeFloor.id}
+            src={baseSrc}
+            alt={`${activeFloor.name} floorplan`}
+            width={activeFloor.v2d.sourceWidth}
+            height={activeFloor.v2d.sourceHeight}
+            loading="lazy"
+            decoding="async"
+            draggable={false}
+            className={styles.baseImage}
           />
-        ))}
+
+          {activeOverlays.map((overlay) => {
+            const placement = computeOverlayPlacement(overlay, activeFloor.v2d);
+            const blendMode = resolveOverlayBlendMode(overlay);
+            const opacity = computeOverlayOpacity(entities[overlay.entityId]);
+            return (
+              <img
+                key={`${activeFloor.id}:${overlay.id}`}
+                src={assetUrls[overlay.image] ?? overlay.image}
+                alt=""
+                aria-hidden="true"
+                loading="lazy"
+                decoding="async"
+                draggable={false}
+                data-overlay-entity={overlay.entityId}
+                data-blend-mode={blendMode}
+                className={styles.overlayLayer}
+                style={{
+                  ...placement,
+                  mixBlendMode: blendMode as CSSProperties["mixBlendMode"],
+                  opacity: String(opacity),
+                }}
+              />
+            );
+          })}
+        </div>
 
         <div className={styles.entityLayer}>
           {floorEntities.map((entity) => {
