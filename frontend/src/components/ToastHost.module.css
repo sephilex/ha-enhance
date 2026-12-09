@@ -4,15 +4,18 @@
 
 .stack {
   position: fixed;
-  inset: auto 1rem 1rem auto;
+  top: auto;
+  right: calc(1rem + env(safe-area-inset-right, 0px));
+  bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
+  left: auto;
   margin: 0;
   padding: 0;
   border: 0;
   background: transparent;
   color: inherit;
-  width: min(380px, calc(100vw - 2rem));
-  max-width: calc(100vw - 2rem);
-  max-height: calc(100vh - 2rem);
+  width: min(380px, calc(100vw - 2rem - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
+  max-width: calc(100vw - 2rem - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+  max-height: calc(100vh - 2rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -86,12 +89,12 @@
 
 @media (max-width: 480px) {
   .stack {
-    left: 0.75rem;
-    right: 0.75rem;
-    bottom: 0.75rem;
+    left: calc(0.75rem + env(safe-area-inset-left, 0px));
+    right: calc(0.75rem + env(safe-area-inset-right, 0px));
+    bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px));
     width: auto;
     max-width: none;
-    max-height: calc(100vh - 1.5rem);
+    max-height: calc(100vh - 1.5rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
   }
 
   .toast {

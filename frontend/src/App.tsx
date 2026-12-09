@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useState, type ComponentType } from "react";
 import { ConnectionBanner } from "./components/ConnectionBanner";
-import { MainCanvasSlot, type ViewportSlotProps } from "./components/MainCanvasSlot";
+import { DiagnosticsBadge } from "./components/DiagnosticsBadge";
+import { DiagnosticsDrawer } from "./components/DiagnosticsDrawer";
+import type { ViewportSlotProps } from "./components/MainCanvasSlot";
 import { ModalHost } from "./components/ModalHost";
-import { Sidebar } from "./components/Sidebar";
+import { ResponsiveShell } from "./components/ResponsiveShell";
+import { SchemaVersionBanner } from "./components/SchemaVersionBanner";
 import { ToastHost } from "./components/ToastHost";
 import type { ConfigLoader, HaClientAdapter } from "./contracts";
-import { DEFAULT_LOCALE, type Locale } from "./i18n/messages";
+import { DEFAULT_LOCALE, getDiagnosticsMessages, type Locale } from "./i18n/messages";
 import { DashboardProvider, useDashboardStore } from "./state/DashboardContext";
 import { createDashboardStore } from "./state/createDashboardStore";
 import type { OptimisticTimeoutPolicy } from "./state/optimisticEngine";
@@ -23,6 +26,10 @@ function DashboardShell({ viewport }: { viewport?: ComponentType<ViewportSlotPro
   const loading = useDashboardStore((s) => s.loading);
   const config = useDashboardStore((s) => s.config);
   const error = useDashboardStore((s) => s.error);
+  const schemaVersionWarning = useDashboardStore((s) => s.schemaVersionWarning);
+  const configDiagnostics = useDashboardStore((s) => s.configDiagnostics);
+  const locale = useDashboardStore((s) => s.locale);
+  const diagMessages = getDiagnosticsMessages(locale);
 
   if (loading && !config) {
     return (
@@ -33,26 +40,50 @@ function DashboardShell({ viewport }: { viewport?: ComponentType<ViewportSlotPro
   }
 
   if (!config) {
+    const hasDiagnostics = schemaVersionWarning !== null || configDiagnostics.length > 0;
     return (
       <main className={styles.stateScreen}>
-        <p role="alert">{error ?? "Unable to load dashboard configuration."}</p>
+        {hasDiagnostics ? (
+          <div className={styles.stateScreenDiagnostics}>
+            <SchemaVersionBanner />
+            <div className={styles.stateScreenActions}>
+              <DiagnosticsBadge />
+            </div>
+            {schemaVersionWarning ? (
+              <p className={styles.fallbackAlert}>{diagMessages.noValidFloorsFallbackMessage}</p>
+            ) : (
+              <p role="alert" className={styles.fallbackAlert}>
+                {error ?? diagMessages.noValidFloorsFallbackMessage}
+              </p>
+            )}
+            <DiagnosticsDrawer />
+          </div>
+        ) : (
+          <p role="alert">{error ?? "Unable to load dashboard configuration."}</p>
+        )}
       </main>
     );
   }
 
   return (
-    <div className={styles.shell}>
-      <Sidebar />
-      <MainCanvasSlot viewport={viewport} />
-      <ConnectionBanner />
-      <ModalHost />
-      <ToastHost />
-      {error && (
-        <div role="alert" className={styles.errorBanner}>
-          {error}
-        </div>
-      )}
-    </div>
+    <ResponsiveShell
+      viewport={viewport}
+      topBanner={schemaVersionWarning ? <SchemaVersionBanner /> : undefined}
+      headerActions={<DiagnosticsBadge />}
+      overlays={
+        <>
+          <ConnectionBanner />
+          <ModalHost />
+          <DiagnosticsDrawer />
+          <ToastHost />
+          {error && (
+            <div role="alert" className={styles.errorBanner}>
+              {error}
+            </div>
+          )}
+        </>
+      }
+    />
   );
 }
 

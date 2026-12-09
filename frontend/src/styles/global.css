@@ -1,3 +1,8 @@
+html {
+  scroll-padding-top: calc(1rem + env(safe-area-inset-top, 0px));
+  scroll-padding-bottom: calc(4.5rem + env(safe-area-inset-bottom, 0px));
+}
+
 html,
 body {
   margin: 0;
@@ -7,6 +12,7 @@ body {
   color: var(--color-text-primary);
   font-family: var(--font-sans);
   line-height: 1.5;
+  overflow-wrap: break-word;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -14,7 +20,7 @@ body {
   min-height: 100vh;
 }
 
-:where(aside, nav, main, section, div, button, dialog, h1, h2, h3, p, ul, li) {
+:where(aside, nav, main, header, section, div, button, dialog, h1, h2, h3, p, ul, li) {
   box-sizing: border-box;
 }
 
