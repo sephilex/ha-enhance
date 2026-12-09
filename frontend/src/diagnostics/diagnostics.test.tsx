@@ -645,7 +645,7 @@ describe("Dashboard Store Diagnostics Integration (#10)", () => {
     dispose();
   });
 
-  it("keeps hasEntitySnapshot false before connect/snapshot and marks it true once connected even with empty HA states", async () => {
+  it("keeps hasEntitySnapshot false across connect() until the first entity snapshot arrives", async () => {
     const validRaw = makeValidRawConfig() as unknown as DashboardConfig;
     const configLoader: ConfigLoader = {
       async loadConfig() {
@@ -663,6 +663,7 @@ describe("Dashboard Store Diagnostics Integration (#10)", () => {
     });
     let status: ConnectionStatus = "disconnected";
     const connectionListeners = new Set<(next: ConnectionStatus) => void>();
+    const entityListeners = new Set<(states: Record<string, HaEntityState>) => void>();
 
     const delayedClient: HaClientAdapter = {
       connect() {
@@ -683,9 +684,12 @@ describe("Dashboard Store Diagnostics Integration (#10)", () => {
       getConnectionStatus() {
         return status;
       },
-      subscribeEntities() {
-        // Simulates LiveHaClient before initial snapshot arrives or empty HA server
-        return () => {};
+      subscribeEntities(cb) {
+        // Simulates LiveHaClient: waits for first HA WebSocket state frame after connect()
+        entityListeners.add(cb);
+        return () => {
+          entityListeners.delete(cb);
+        };
       },
       subscribeConnection(cb) {
         connectionListeners.add(cb);
@@ -713,9 +717,22 @@ describe("Dashboard Store Diagnostics Integration (#10)", () => {
       ),
     ).toEqual([]);
 
+    // Connect resolves before the initial entity snapshot arrives -> still NO missing flash
     resolveConnect();
     const dispose = await initPromise;
 
+    expect(store.getState().connectionStatus).toBe("connected");
+    expect(store.getState().hasEntitySnapshot).toBe(false);
+    expect(
+      detectMissingEntities(
+        store.getState().config,
+        store.getState().confirmedEntities,
+        store.getState().hasEntitySnapshot,
+      ),
+    ).toEqual([]);
+
+    // Initial HA snapshot arrives (even empty {}) -> missing entities are now detected accurately
+    entityListeners.forEach((cb) => cb({}));
     expect(store.getState().hasEntitySnapshot).toBe(true);
     const missing = detectMissingEntities(
       store.getState().config,
@@ -845,6 +862,7 @@ describe("Diagnostics UI Components (SchemaVersionBanner, DiagnosticsBadge, Diag
     // Config issues: unsupported_schema_version + invalid_entity (2)
     // Missing/unavailable entities: climate.demo_living_ac + light.demo_studio_desk (2) -> total 4
     const badge = screen.getByRole("button", { name: /Diagnostics.*4/i });
+    expect(badge).toHaveAttribute("aria-haspopup", "dialog");
     expect(badge).toHaveAttribute("aria-expanded", "false");
 
     await user.click(badge);

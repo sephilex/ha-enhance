@@ -39,6 +39,7 @@ export function DiagnosticsBadge() {
     <button
       type="button"
       className={`${styles.badge} ${hasSevere ? styles.badgeDanger : ""}`}
+      aria-haspopup="dialog"
       aria-expanded={diagnosticsOpen}
       aria-label={formatDiagnosticsBadgeAriaLabel(totalCount, locale)}
       onClick={toggleDiagnostics}

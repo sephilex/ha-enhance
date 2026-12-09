@@ -107,6 +107,7 @@ export interface DiagnosticsMessages {
   pathRootLabel: string;
   expectedVersionLabel: string;
   foundVersionLabel: string;
+  noValidFloorsFallbackMessage: string;
 }
 
 const DIAGNOSTICS_MESSAGES: Record<Locale, DiagnosticsMessages> = {
@@ -131,6 +132,8 @@ const DIAGNOSTICS_MESSAGES: Record<Locale, DiagnosticsMessages> = {
     pathRootLabel: "(root)",
     expectedVersionLabel: "Supported version",
     foundVersionLabel: "Found version",
+    noValidFloorsFallbackMessage:
+      "No valid floor sections could be rendered. Open Diagnostics to inspect the full report.",
   },
   "zh-CN": {
     schemaBannerTitle: "不支持的配置架构版本",
@@ -153,6 +156,7 @@ const DIAGNOSTICS_MESSAGES: Record<Locale, DiagnosticsMessages> = {
     pathRootLabel: "（根节点）",
     expectedVersionLabel: "支持版本",
     foundVersionLabel: "当前版本",
+    noValidFloorsFallbackMessage: "未能解析出任何有效楼层配置，请打开「诊断」查看详细报告。",
   },
 };
 

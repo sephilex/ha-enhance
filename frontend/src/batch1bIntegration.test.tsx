@@ -3,9 +3,16 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { FakeHaClient } from "./adapters/fakeHaClient";
-import type { ConfigLoader } from "./contracts";
+import type { ConfigLoader, ConnectionStatus, HaClientAdapter, HaEntityState } from "./contracts";
 import { DEMO_DASHBOARD_CONFIG, createDemoInitialStates } from "./demo/demoConfig";
 import { DemoConfigLoader, createDemoHaClient } from "./demo/demoConfigLoader";
+
+async function readFrontendText(relativeFromThisTest: string): Promise<string> {
+  const fs = (await import(/* @vite-ignore */ ["node", "fs"].join(":"))) as {
+    readFileSync(path: URL, encoding: "utf8"): string;
+  };
+  return fs.readFileSync(new URL(relativeFromThisTest, import.meta.url), "utf8");
+}
 
 function installMatchMediaMock(initialPortrait: boolean) {
   let portrait = initialPortrait;
@@ -151,10 +158,12 @@ describe("Batch 1B full integration (#6 + #8 + #9 + #10)", () => {
     // 3) Missing & unavailable entities surface warning badges without crashing or breaking healthy pins
     const missingPin = within(main).getByRole("button", { name: /Missing Hall/i });
     expect(missingPin).toHaveAttribute("data-entity-health", "missing");
+    expect(missingPin).not.toHaveAttribute("aria-pressed");
     expect(within(missingPin).getByText("HA 中缺失")).toBeInTheDocument();
 
     const unavailablePin = within(main).getByRole("button", { name: /Living Blinds/i });
     expect(unavailablePin).toHaveAttribute("data-entity-health", "unavailable");
+    expect(unavailablePin).not.toHaveAttribute("aria-pressed");
     expect(within(unavailablePin).getByText("不可用")).toBeInTheDocument();
 
     // Sidebar quick controls also surface missing/unavailable badges cleanly
@@ -253,6 +262,79 @@ describe("Batch 1B full integration (#6 + #8 + #9 + #10)", () => {
     expect(within(main).getByRole("img", { name: "Upper Floor floorplan" })).toBeInTheDocument();
   });
 
+  it("renders SchemaVersionBanner in-flow in portrait mode without overlapping top bar, and prevents startup missing-entity flash on delayed snapshots", async () => {
+    const mm = installMatchMediaMock(true);
+    restoreMatchMedia = mm.restore;
+
+    const schemaBannerCssRaw = await readFrontendText("./components/SchemaVersionBanner.module.css");
+    expect(schemaBannerCssRaw).not.toMatch(/position\s*:\s*fixed/i);
+
+    const entityListeners = new Set<(states: Record<string, HaEntityState>) => void>();
+    const connectionListeners = new Set<(status: ConnectionStatus) => void>();
+    let status: ConnectionStatus = "disconnected";
+
+    const delayedHaClient: HaClientAdapter = {
+      async connect() {
+        status = "connected";
+        connectionListeners.forEach((cb) => cb(status));
+      },
+      async disconnect() {
+        status = "disconnected";
+      },
+      getConnectionStatus() {
+        return status;
+      },
+      subscribeEntities(cb) {
+        entityListeners.add(cb);
+        return () => {
+          entityListeners.delete(cb);
+        };
+      },
+      subscribeConnection(cb) {
+        connectionListeners.add(cb);
+        cb(status);
+        return () => {
+          connectionListeners.delete(cb);
+        };
+      },
+      async callService() {},
+      async getCameraCapabilities() {
+        return { snapshotUrl: "", streamTypes: ["snapshot"] };
+      },
+    };
+
+    const configLoader = createFaultyIntegrationLoader({
+      ...DEMO_DASHBOARD_CONFIG,
+      schemaVersion: 2,
+    });
+
+    render(<App haClient={delayedHaClient} configLoader={configLoader} locale="en" />);
+
+    const banner = await screen.findByRole("alert");
+    expect(banner).toHaveTextContent(/Unsupported config schemaVersion 2/);
+    expect(banner.closest('[data-layout-mode="portrait"]')).not.toBeNull();
+
+    // Before first HA snapshot arrives, pins do not flash "Missing in HA"
+    const main = screen.getByRole("main");
+    const livingCeilingPin = within(main).getByRole("button", { name: /Living Ceiling/i });
+    expect(livingCeilingPin).toHaveAttribute("data-entity-health", "ok");
+    // Only the unsupported_schema_version config diagnostic (1) is counted before snapshot arrives
+    expect(screen.getByRole("button", { name: "Diagnostics: 1 issue" })).toBeInTheDocument();
+
+    // Once snapshot arrives without Living Ceiling, missing badge surfaces accurately
+    act(() => {
+      const states = createDemoInitialStates();
+      delete states["light.demo_living_ceiling"];
+      entityListeners.forEach((cb) => cb(states));
+    });
+
+    expect(within(main).getByRole("button", { name: /Living Ceiling/i })).toHaveAttribute(
+      "data-entity-health",
+      "missing",
+    );
+    expect(screen.getByRole("button", { name: "Diagnostics: 2 issues" })).toBeInTheDocument();
+  });
+
   it("keeps schema warning banner and diagnostics drawer accessible when unknown schemaVersion yields zero valid floors", async () => {
     const user = userEvent.setup();
     const configLoader = createFaultyIntegrationLoader({
@@ -267,6 +349,10 @@ describe("Batch 1B full integration (#6 + #8 + #9 + #10)", () => {
 
     expect(
       await screen.findByText(/Unsupported configuration schema version/),
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(
+      screen.getByText(/No valid floor sections could be rendered/),
     ).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Inspect diagnostics" }));

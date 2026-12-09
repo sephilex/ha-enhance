@@ -351,7 +351,6 @@ export function createDashboardStore(
                 configDiagnostics: parsed.issues,
                 schemaVersionWarning: parsed.schemaVersionWarning,
                 assetUrls,
-                hasEntitySnapshot: true,
                 activeFloorId: get().activeFloorId ?? pickDefaultFloorId(parsed.config),
                 loading: false,
                 error: null,

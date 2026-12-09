@@ -809,9 +809,10 @@ describe("Floorplan2DViewport — Local pinch-zoom, bounded pan & tap disambigua
     expect(Number(transformLayer.getAttribute("data-pan-x"))).toBe(-400);
     expect(Number(transformLayer.getAttribute("data-pan-y"))).toBe(-300);
 
-    // Overshoot pinch out -> clamped to MAX_ZOOM_SCALE (3.5)
+    // Overshoot pinch out -> clamped to MAX_ZOOM_SCALE (3.5) and Zoom in disabled at limit
     fireEvent.pointerMove(window, { pointerId: 2, clientX: 1800, clientY: 300, pointerType: "touch" });
     expect(Number(transformLayer.getAttribute("data-zoom-scale"))).toBe(3.5);
+    expect(within(main).getByRole("button", { name: "Zoom in" })).toBeDisabled();
 
     // Pinch back in below 1x -> clamped to MIN_ZOOM_SCALE (1) and pan (0, 0)
     fireEvent.pointerMove(window, { pointerId: 2, clientX: 420, clientY: 300, pointerType: "touch" });
@@ -975,7 +976,12 @@ describe("Floorplan2DViewport — Local pinch-zoom, bounded pan & tap disambigua
 
     // Zoom in twice (1 -> 2.0) and test bounded single-finger pan
     const zoomInBtn = within(main).getByRole("button", { name: "Zoom in" });
+    const zoomOutBtn = within(main).getByRole("button", { name: "Zoom out" });
+    expect(zoomOutBtn).toBeDisabled();
+    expect(zoomInBtn).toBeEnabled();
+
     await user.click(zoomInBtn);
+    expect(zoomOutBtn).toBeEnabled();
     await user.click(zoomInBtn);
     expect(Number(transformLayer.getAttribute("data-zoom-scale"))).toBe(2);
     // Centered at (500, 312.5) at 2x -> pan is (-500, -312.5)

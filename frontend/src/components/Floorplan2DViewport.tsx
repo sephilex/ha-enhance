@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
@@ -23,6 +24,8 @@ import {
   DEFAULT_VIEWPORT_TRANSFORM,
   DOUBLE_TAP_DELAY_MS,
   DRAG_THRESHOLD_PX,
+  MAX_ZOOM_SCALE,
+  MIN_ZOOM_SCALE,
   type Point,
   type StageRect,
   type ViewportTransform,
@@ -93,8 +96,10 @@ export function Floorplan2DViewport({ activeFloorId }: ViewportSlotProps) {
   const [transform, setTransform] = useState<ViewportTransform>(DEFAULT_VIEWPORT_TRANSFORM);
   const transformRef = useRef<ViewportTransform>(DEFAULT_VIEWPORT_TRANSFORM);
   const stageRef = useRef<HTMLDivElement | null>(null);
-  const activeFloorV2dRef = useRef<FloorV2dConfig | null>(null);
-  activeFloorV2dRef.current = activeFloor?.v2d ?? null;
+  const activeFloorV2dRef = useRef<FloorV2dConfig | null>(activeFloor?.v2d ?? null);
+  useLayoutEffect(() => {
+    activeFloorV2dRef.current = activeFloor?.v2d ?? null;
+  }, [activeFloor]);
 
   const activePointersRef = useRef<Map<number, Point>>(new Map());
   const pointerOriginsRef = useRef<Map<number, Point>>(new Map());
@@ -244,7 +249,9 @@ export function Floorplan2DViewport({ activeFloorId }: ViewportSlotProps) {
     listenersAttachedRef.current = false;
   }, [handleWindowPointerEnd, handleWindowPointerMove]);
 
-  detachWindowListenersRef.current = detachWindowListeners;
+  useLayoutEffect(() => {
+    detachWindowListenersRef.current = detachWindowListeners;
+  }, [detachWindowListeners]);
 
   const attachWindowListeners = useCallback(() => {
     if (listenersAttachedRef.current) {
@@ -416,6 +423,7 @@ export function Floorplan2DViewport({ activeFloorId }: ViewportSlotProps) {
             type="button"
             className={styles.zoomButton}
             aria-label="Zoom in"
+            disabled={transform.scale >= MAX_ZOOM_SCALE}
             onClick={() => handleZoomBy(ZOOM_STEP)}
           >
             <span aria-hidden="true">+</span>
@@ -424,6 +432,7 @@ export function Floorplan2DViewport({ activeFloorId }: ViewportSlotProps) {
             type="button"
             className={styles.zoomButton}
             aria-label="Zoom out"
+            disabled={transform.scale <= MIN_ZOOM_SCALE}
             onClick={() => handleZoomBy(-ZOOM_STEP)}
           >
             <span aria-hidden="true">−</span>
@@ -543,7 +552,7 @@ export function Floorplan2DViewport({ activeFloorId }: ViewportSlotProps) {
                     className={`${styles.pinButton} ${isActive ? styles.pinButtonActive : ""} ${
                       !isHealthy ? styles.pinButtonWarning : ""
                     }`}
-                    aria-pressed={isToggleEntity ? haState?.state === "on" : undefined}
+                    aria-pressed={isHealthy && isToggleEntity ? haState?.state === "on" : undefined}
                     aria-busy={isToggleEntity || isPending ? isPending : undefined}
                     onClick={() => handleEntityClick(entity, health)}
                   >

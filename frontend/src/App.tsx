@@ -8,7 +8,7 @@ import { ResponsiveShell } from "./components/ResponsiveShell";
 import { SchemaVersionBanner } from "./components/SchemaVersionBanner";
 import { ToastHost } from "./components/ToastHost";
 import type { ConfigLoader, HaClientAdapter } from "./contracts";
-import { DEFAULT_LOCALE, type Locale } from "./i18n/messages";
+import { DEFAULT_LOCALE, getDiagnosticsMessages, type Locale } from "./i18n/messages";
 import { DashboardProvider, useDashboardStore } from "./state/DashboardContext";
 import { createDashboardStore } from "./state/createDashboardStore";
 import type { OptimisticTimeoutPolicy } from "./state/optimisticEngine";
@@ -28,6 +28,8 @@ function DashboardShell({ viewport }: { viewport?: ComponentType<ViewportSlotPro
   const error = useDashboardStore((s) => s.error);
   const schemaVersionWarning = useDashboardStore((s) => s.schemaVersionWarning);
   const configDiagnostics = useDashboardStore((s) => s.configDiagnostics);
+  const locale = useDashboardStore((s) => s.locale);
+  const diagMessages = getDiagnosticsMessages(locale);
 
   if (loading && !config) {
     return (
@@ -47,9 +49,13 @@ function DashboardShell({ viewport }: { viewport?: ComponentType<ViewportSlotPro
             <div className={styles.stateScreenActions}>
               <DiagnosticsBadge />
             </div>
-            <p role="alert" className={styles.fallbackAlert}>
-              {error ?? "Unable to load dashboard configuration."}
-            </p>
+            {schemaVersionWarning ? (
+              <p className={styles.fallbackAlert}>{diagMessages.noValidFloorsFallbackMessage}</p>
+            ) : (
+              <p role="alert" className={styles.fallbackAlert}>
+                {error ?? diagMessages.noValidFloorsFallbackMessage}
+              </p>
+            )}
             <DiagnosticsDrawer />
           </div>
         ) : (
@@ -62,7 +68,7 @@ function DashboardShell({ viewport }: { viewport?: ComponentType<ViewportSlotPro
   return (
     <ResponsiveShell
       viewport={viewport}
-      topBanner={<SchemaVersionBanner />}
+      topBanner={schemaVersionWarning ? <SchemaVersionBanner /> : undefined}
       headerActions={<DiagnosticsBadge />}
       overlays={
         <>
