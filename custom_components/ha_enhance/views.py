@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from datetime import timedelta
 import functools
-import inspect
 import json
 from pathlib import Path
 from typing import Any
@@ -16,9 +15,13 @@ from homeassistant.components.http import (
     HomeAssistantView,
 )
 from homeassistant.components.http.auth import async_sign_path
+import yarl
 
 from .config_store import ConfigLoadError, load_external_config
 from .const import (
+    ALLOWED_ASSET_EXTENSIONS,
+    ALLOWED_ENTRYPOINT_EXTENSIONS,
+    ASSET_CSP_HEADER,
     CONF_CONFIG_DIR,
     DEFAULT_SIGNED_URL_TTL_SECONDS,
     DOMAIN,
@@ -37,6 +40,7 @@ from .path_guard import (
     AssetNotFoundError,
     ExternalRootMissingError,
     PathTraversalError,
+    UnreadablePathError,
     resolve_safe_file,
     validate_safe_containment,
 )
@@ -95,12 +99,15 @@ class HaEnhanceEntrypointView(HomeAssistantView):
                     target_rel,
                     raw_request_path=raw_path,
                     route_prefix=ROUTE_ENTRYPOINT if raw_path is not None else None,
+                    allowed_extensions=ALLOWED_ENTRYPOINT_EXTENSIONS,
                 )
             )
         except PathTraversalError as err:
             return _json_error(403, "path_forbidden", "Invalid entrypoint asset path", str(err))
-        except (ExternalRootMissingError, AssetNotFoundError) as err:
-            return _json_error(404, "asset_not_found", "Entrypoint asset not found", str(err))
+        except UnreadablePathError as err:
+            return _json_error(403, "asset_unreadable", "Entrypoint asset is unreadable", str(err))
+        except (ExternalRootMissingError, AssetNotFoundError):
+            return _json_error(404, "asset_not_found", "Entrypoint asset not found")
 
         return web.FileResponse(
             resolved,
@@ -111,12 +118,17 @@ class HaEnhanceEntrypointView(HomeAssistantView):
         )
 
 
+def _strip_weak_prefix(etag: str) -> str:
+    return etag[2:] if etag.startswith("W/") else etag
+
+
 def _etag_matches(if_none_match: str | None, current_etag: str) -> bool:
     if not if_none_match:
         return False
+    normalized_current = _strip_weak_prefix(current_etag.strip())
     for raw_tag in if_none_match.split(","):
         candidate = raw_tag.strip()
-        if candidate == "*" or candidate == current_etag:
+        if candidate == "*" or _strip_weak_prefix(candidate) == normalized_current:
             return True
     return False
 
@@ -181,7 +193,11 @@ def _parse_sign_request(payload: Any) -> tuple[list[str], int]:
 
 def _validate_paths_for_signing(config_dir: Path, paths: list[str]) -> None:
     for rel_path in paths:
-        validate_safe_containment(config_dir, rel_path)
+        validate_safe_containment(
+            config_dir,
+            rel_path,
+            allowed_extensions=ALLOWED_ASSET_EXTENSIONS,
+        )
 
 
 class HaEnhanceSignPathsView(HomeAssistantView):
@@ -210,7 +226,7 @@ class HaEnhanceSignPathsView(HomeAssistantView):
 
         try:
             await hass.async_add_executor_job(_validate_paths_for_signing, config_dir, paths)
-        except PathTraversalError as err:
+        except (PathTraversalError, UnreadablePathError) as err:
             return _json_error(
                 403,
                 "path_forbidden",
@@ -223,15 +239,15 @@ class HaEnhanceSignPathsView(HomeAssistantView):
         expiration = timedelta(seconds=expires_in)
         signed_paths: dict[str, str] = {}
         for rel_path in paths:
-            signed = async_sign_path(
+            encoded_path = str(
+                yarl.URL.build(path=f"{ROUTE_ASSETS_PREFIX}{rel_path}", encoded=False)
+            )
+            signed_paths[rel_path] = async_sign_path(
                 hass,
-                f"{ROUTE_ASSETS_PREFIX}{rel_path}",
+                encoded_path,
                 expiration,
                 refresh_token_id=refresh_token_id,
             )
-            if inspect.isawaitable(signed):
-                signed = await signed
-            signed_paths[rel_path] = signed
 
         return web.json_response(
             {"signed_paths": signed_paths, "expires_in": expires_in},
@@ -259,19 +275,30 @@ class HaEnhanceAssetView(HomeAssistantView):
                     asset_path,
                     raw_request_path=request.raw_path,
                     route_prefix=ROUTE_ASSETS_PREFIX,
+                    allowed_extensions=ALLOWED_ASSET_EXTENSIONS,
                 )
             )
         except PathTraversalError as err:
             return _json_error(403, "path_forbidden", "Invalid asset path", str(err))
-        except ExternalRootMissingError as err:
-            return _json_error(404, "config_dir_missing", "External directory missing", str(err))
-        except AssetNotFoundError as err:
-            return _json_error(404, "asset_not_found", "Asset not found", str(err))
+        except UnreadablePathError as err:
+            return _json_error(403, "asset_unreadable", "Asset is unreadable", str(err))
+        except ExternalRootMissingError:
+            return _json_error(
+                404,
+                "config_dir_missing",
+                "External configuration directory is missing or unavailable",
+            )
+        except AssetNotFoundError:
+            return _json_error(404, "asset_not_found", "Requested asset not found")
 
         return web.FileResponse(
             resolved,
             headers={
-                "Cache-Control": "private, max-age=300",
+                "Cache-Control": "private, no-cache",
+                "Content-Security-Policy": ASSET_CSP_HEADER,
                 "X-Content-Type-Options": "nosniff",
             },
         )
+
+    async def head(self, request: web.Request) -> web.StreamResponse:
+        return await self.get(request)

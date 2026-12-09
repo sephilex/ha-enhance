@@ -3,22 +3,23 @@
 from __future__ import annotations
 
 from pathlib import Path
-import sys
 from typing import Any
 
 from aiohttp.test_utils import TestClient
 import pytest
 import pytest_asyncio
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
-
 from ha_harness import HomeAssistant, install_fake_homeassistant
 
 install_fake_homeassistant()
 
-AUTH_TOKEN = "test-access-token"
+TEST_AUTH_TOKEN = "test-access-token"
+
+
+@pytest.fixture
+def auth_headers() -> dict[str, str]:
+    """Return Bearer authorization headers for authenticated test requests."""
+    return {"Authorization": f"Bearer {TEST_AUTH_TOKEN}"}
 
 
 @pytest.fixture
@@ -33,21 +34,28 @@ async def make_ha_client(aiohttp_client: Any, fake_clock: list[float]) -> Any:
     created: list[tuple[HomeAssistant, TestClient]] = []
 
     async def _factory(
-        external_dir: Path,
+        external_dir: Path | str | None,
         *,
         extra_config: dict[str, Any] | None = None,
+        ha_config_dir: Path | None = None,
+        expect_setup: bool = True,
     ) -> tuple[HomeAssistant, TestClient]:
         from custom_components.ha_enhance import async_setup
 
-        hass = HomeAssistant(now_fn=lambda: fake_clock[0])
-        hass.auth.issue_token(AUTH_TOKEN, refresh_token_id="rt-test-user")
+        hass = HomeAssistant(
+            now_fn=lambda: fake_clock[0],
+            config_dir=ha_config_dir or "/config",
+        )
+        hass.auth.issue_token(TEST_AUTH_TOKEN, refresh_token_id="rt-test-user")
 
-        ha_enhance_cfg: dict[str, Any] = {"config_dir": str(external_dir)}
+        ha_enhance_cfg: dict[str, Any] = {}
+        if external_dir is not None:
+            ha_enhance_cfg["config_dir"] = str(external_dir)
         if extra_config:
             ha_enhance_cfg.update(extra_config)
 
         ok = await async_setup(hass, {"ha_enhance": ha_enhance_cfg})
-        assert ok is True
+        assert ok is expect_setup
 
         client = await aiohttp_client(hass.app)
         created.append((hass, client))

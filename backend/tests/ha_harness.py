@@ -1,4 +1,4 @@
-"""Faithful Home Assistant 2026.12.x HTTP/Auth/Panel test harness.
+"""Faithful Home Assistant 2026.12.1 HTTP/Auth/Panel test harness.
 
 This module lives strictly inside ``backend/tests/`` and injects lightweight
 ``homeassistant.*`` stubs into ``sys.modules`` so production code under
@@ -8,10 +8,11 @@ This module lives strictly inside ``backend/tests/`` and injects lightweight
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import timedelta
 import functools
 import inspect
+from pathlib import Path
 import secrets
 import sys
 import time
@@ -23,6 +24,9 @@ import jwt
 import yarl
 
 SIGN_QUERY_PARAM = "authSig"
+DATA_SIGN_SECRET = "http.auth.sign_secret"
+SAFE_QUERY_PARAMS: frozenset[str] = frozenset(("height", "width"))
+
 KEY_HASS: web.AppKey[HomeAssistant] = web.AppKey("hass")
 KEY_AUTHENTICATED: web.RequestKey[bool] = web.RequestKey("ha_authenticated", bool)
 KEY_HASS_REFRESH_TOKEN_ID: web.RequestKey[str] = web.RequestKey("hass_refresh_token_id", str)
@@ -33,7 +37,6 @@ class FakeRefreshToken:
     """Simulated Home Assistant refresh token used for Bearer and authSig auth."""
 
     id: str
-    jwt_key: str = field(default_factory=lambda: secrets.token_hex(32))
     active: bool = True
 
 
@@ -69,6 +72,17 @@ class FakeAuthManager:
         return self.get_refresh_token(rt_id)
 
 
+class FakeConfig:
+    """Simulated ``hass.config`` providing ``path(*parts)``."""
+
+    def __init__(self, config_dir: Path | str = "/config") -> None:
+        self.config_dir = str(config_dir)
+
+    def path(self, *parts: str) -> str:
+        """Format a path relative to the Home Assistant configuration directory."""
+        return str(Path(self.config_dir, *parts))
+
+
 class FakeHTTP:
     """Simulated ``hass.http`` registering ``HomeAssistantView`` instances."""
 
@@ -83,8 +97,14 @@ class FakeHTTP:
 class HomeAssistant:
     """Minimal Home Assistant core stub for HTTP-boundary integration tests."""
 
-    def __init__(self, now_fn: Callable[[], float] | None = None) -> None:
+    def __init__(
+        self,
+        now_fn: Callable[[], float] | None = None,
+        *,
+        config_dir: Path | str = "/config",
+    ) -> None:
         self.data: dict[str, Any] = {}
+        self.config = FakeConfig(config_dir=config_dir)
         self.auth = FakeAuthManager()
         self.now_fn: Callable[[], float] = now_fn or time.time
         self.registered_panels: dict[str, dict[str, Any]] = {}
@@ -146,24 +166,32 @@ def async_sign_path(
     """Replicate HA 2026.12.1 ``homeassistant.components.http.auth.async_sign_path``."""
     if refresh_token_id is None:
         raise ValueError("refresh_token_id is required when use_content_user is disabled")
-    refresh_token = hass.auth.get_refresh_token(refresh_token_id)
-    if refresh_token is None:
+    if hass.auth.get_refresh_token(refresh_token_id) is None:
         raise ValueError("Invalid or inactive refresh_token_id")
 
+    secret = hass.data.get(DATA_SIGN_SECRET)
+    if secret is None:
+        secret = secrets.token_hex(32)
+        hass.data[DATA_SIGN_SECRET] = secret
+
     url = yarl.URL(path)
-    params = [[key, val] for key, val in url.query.items()]
+    params = [
+        [key, val]
+        for key, val in url.query.items()
+        if key not in SAFE_QUERY_PARAMS
+    ]
     now = int(hass.now_fn())
     exp = now + int(expiration.total_seconds())
     claims = {
-        "iss": refresh_token.id,
+        "iss": refresh_token_id,
         "path": url.path,
         "params": params,
         "iat": now,
         "exp": exp,
     }
-    signature = jwt.encode(claims, refresh_token.jwt_key, algorithm="HS256")
-    signed_query = [*url.query.items(), (SIGN_QUERY_PARAM, signature)]
-    return str(url.with_query(signed_query))
+    signature = jwt.encode(claims, secret, algorithm="HS256")
+    signed_url = url.with_query([*url.query.items(), (SIGN_QUERY_PARAM, signature)])
+    return f"{signed_url.path}?{signed_url.query_string}"
 
 
 @web.middleware
@@ -188,27 +216,23 @@ async def _auth_middleware(
 
 
 def _authenticate_signed_path(request: web.Request, hass: HomeAssistant) -> None:
+    secret = hass.data.get(DATA_SIGN_SECRET)
+    if not secret:
+        return
+
     sig = request.query.get(SIGN_QUERY_PARAM, "")
-    try:
-        unverified = jwt.decode(sig, options={"verify_signature": False})
-    except jwt.InvalidTokenError:
-        return
-
-    iss = unverified.get("iss")
-    if not isinstance(iss, str):
-        return
-    rt = hass.auth.get_refresh_token(iss)
-    if rt is None:
-        return
-
     try:
         claims = jwt.decode(
             sig,
-            rt.jwt_key,
+            secret,
             algorithms=["HS256"],
             options={"verify_exp": False},
         )
     except jwt.InvalidTokenError:
+        return
+
+    iss = claims.get("iss")
+    if not isinstance(iss, str) or hass.auth.get_refresh_token(iss) is None:
         return
 
     exp = claims.get("exp")
@@ -217,12 +241,16 @@ def _authenticate_signed_path(request: web.Request, hass: HomeAssistant) -> None
     if claims.get("path") != request.path:
         return
 
-    expected_params = [[k, v] for k, v in request.query.items() if k != SIGN_QUERY_PARAM]
+    expected_params = [
+        [key, val]
+        for key, val in request.query.items()
+        if key != SIGN_QUERY_PARAM and key not in SAFE_QUERY_PARAMS
+    ]
     if claims.get("params") != expected_params:
         return
 
     request[KEY_AUTHENTICATED] = True
-    request[KEY_HASS_REFRESH_TOKEN_ID] = rt.id
+    request[KEY_HASS_REFRESH_TOKEN_ID] = iss
 
 
 async def async_register_panel(
@@ -287,6 +315,7 @@ def install_fake_homeassistant() -> None:
     http_mod.KEY_HASS_REFRESH_TOKEN_ID = KEY_HASS_REFRESH_TOKEN_ID
 
     http_auth_mod.SIGN_QUERY_PARAM = SIGN_QUERY_PARAM
+    http_auth_mod.SAFE_QUERY_PARAMS = SAFE_QUERY_PARAMS
     http_auth_mod.async_sign_path = async_sign_path
 
     panel_custom_mod.async_register_panel = async_register_panel
