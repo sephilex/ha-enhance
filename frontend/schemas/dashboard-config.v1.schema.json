@@ -1,0 +1,284 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "type": "number",
+      "const": 1
+    },
+    "dashboard": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "defaultFloorId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "title"
+      ],
+      "additionalProperties": false
+    },
+    "floors": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "order": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "v2d": {
+            "type": "object",
+            "properties": {
+              "baseImage": {
+                "type": "string",
+                "minLength": 1
+              },
+              "floorPlanImage": {
+                "type": "string",
+                "minLength": 1
+              },
+              "sourceWidth": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "sourceHeight": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "overlays": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "entityId": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "image": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "cropX": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "cropY": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "width": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "height": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "sourceWidth": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "sourceHeight": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "blendMode": {
+                      "type": "string",
+                      "enum": [
+                        "screen",
+                        "lighten",
+                        "plus-lighter",
+                        "normal"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "entityId",
+                    "image",
+                    "cropX",
+                    "cropY",
+                    "width",
+                    "height",
+                    "sourceWidth",
+                    "sourceHeight"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "baseImage",
+              "sourceWidth",
+              "sourceHeight"
+            ],
+            "additionalProperties": false
+          },
+          "v3d": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "order",
+          "v2d"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "entities": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "entityId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "floorId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "light",
+              "climate",
+              "cover",
+              "camera",
+              "switch",
+              "sensor"
+            ]
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "icon": {
+            "type": "string",
+            "minLength": 1
+          },
+          "quickControl": {
+            "type": "boolean"
+          },
+          "views": {
+            "type": "object",
+            "properties": {
+              "v2d": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "y": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                },
+                "required": [
+                  "x",
+                  "y"
+                ],
+                "additionalProperties": false
+              },
+              "v3d": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {}
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "id",
+          "entityId",
+          "floorId",
+          "kind",
+          "label"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "summaryWidgets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "entityId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "kind": {
+            "type": "string",
+            "minLength": 1
+          },
+          "floorId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "unit": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id",
+          "entityId",
+          "label",
+          "kind"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "dashboard",
+    "floors",
+    "entities"
+  ],
+  "additionalProperties": false
+}

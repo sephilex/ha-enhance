@@ -1,0 +1,136 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "type": "number",
+      "const": 1
+    },
+    "floorId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "baseImage": {
+      "type": "string",
+      "minLength": 1
+    },
+    "sourceWidth": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "sourceHeight": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "overlays": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "entityId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "image": {
+            "type": "string",
+            "minLength": 1
+          },
+          "cropX": {
+            "type": "number",
+            "minimum": 0
+          },
+          "cropY": {
+            "type": "number",
+            "minimum": 0
+          },
+          "width": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "height": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "sourceWidth": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "sourceHeight": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "blendMode": {
+            "type": "string",
+            "enum": [
+              "screen",
+              "lighten",
+              "plus-lighter",
+              "normal"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "entityId",
+          "image",
+          "cropX",
+          "cropY",
+          "width",
+          "height",
+          "sourceWidth",
+          "sourceHeight"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "anchors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "entityId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "x": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "y": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        },
+        "required": [
+          "id",
+          "x",
+          "y"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "floorId",
+    "baseImage",
+    "sourceWidth",
+    "sourceHeight",
+    "overlays"
+  ],
+  "additionalProperties": false
+}

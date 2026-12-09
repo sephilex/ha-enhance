@@ -1,0 +1,335 @@
+import type {
+  CallServiceParams,
+  CameraCapabilities,
+  ConnectionStatus,
+  HaClientAdapter,
+  HaEntityState,
+} from "../contracts";
+
+export interface DeferredServiceCall {
+  id: number;
+  params: CallServiceParams;
+  resolve: () => void;
+  reject: (err?: unknown) => void;
+  timeout: () => void;
+}
+
+export interface FakeHaClientOptions {
+  initialStatus?: ConnectionStatus;
+  autoApply?: boolean;
+}
+
+function cloneStates(states: Record<string, HaEntityState>): Record<string, HaEntityState> {
+  const copy: Record<string, HaEntityState> = {};
+  for (const [key, value] of Object.entries(states)) {
+    copy[key] = {
+      ...value,
+      attributes: { ...value.attributes },
+    };
+  }
+  return copy;
+}
+
+function extractTargetEntityIds(params: CallServiceParams): string[] {
+  const targetId = params.target?.entity_id ?? params.serviceData?.entity_id;
+  if (typeof targetId === "string") {
+    return [targetId];
+  }
+  if (Array.isArray(targetId)) {
+    return targetId.filter((id): id is string => typeof id === "string");
+  }
+  return [];
+}
+
+/**
+ * Controllable in-memory implementation of HaClientAdapter for Demo mode and deterministic tests.
+ */
+export class FakeHaClient implements HaClientAdapter {
+  private states: Record<string, HaEntityState>;
+  private status: ConnectionStatus;
+  private autoApply: boolean;
+  private deferredMode = false;
+  private nextDeferredId = 1;
+  private entityListeners = new Set<(states: Record<string, HaEntityState>) => void>();
+  private connectionListeners = new Set<(status: ConnectionStatus) => void>();
+  private serviceCalls: CallServiceParams[] = [];
+  private pendingServiceCalls: DeferredServiceCall[] = [];
+  private cameraCapabilities = new Map<string, CameraCapabilities>();
+
+  constructor(
+    initialStates: Record<string, HaEntityState> = {},
+    options: FakeHaClientOptions = {},
+  ) {
+    this.states = cloneStates(initialStates);
+    this.status = options.initialStatus ?? "disconnected";
+    this.autoApply = options.autoApply ?? true;
+  }
+
+  async connect(): Promise<void> {
+    this.emitConnectionStatus("connected");
+  }
+
+  async disconnect(): Promise<void> {
+    this.emitConnectionStatus("disconnected");
+  }
+
+  getConnectionStatus(): ConnectionStatus {
+    return this.status;
+  }
+
+  subscribeEntities(cb: (states: Record<string, HaEntityState>) => void): () => void {
+    this.entityListeners.add(cb);
+    cb(cloneStates(this.states));
+    return () => {
+      this.entityListeners.delete(cb);
+    };
+  }
+
+  subscribeConnection(cb: (status: ConnectionStatus) => void): () => void {
+    this.connectionListeners.add(cb);
+    cb(this.status);
+    return () => {
+      this.connectionListeners.delete(cb);
+    };
+  }
+
+  async callService(params: CallServiceParams): Promise<void> {
+    const recorded: CallServiceParams = {
+      ...params,
+      ...(params.serviceData ? { serviceData: { ...params.serviceData } } : {}),
+      ...(params.target ? { target: { ...params.target } } : {}),
+    };
+    this.serviceCalls.push(recorded);
+
+    if (!this.deferredMode) {
+      if (this.autoApply) {
+        this.applyServiceEffect(recorded);
+      }
+      return;
+    }
+
+    return new Promise<void>((resolvePromise, rejectPromise) => {
+      const id = this.nextDeferredId++;
+      let settled = false;
+
+      const cleanup = () => {
+        this.pendingServiceCalls = this.pendingServiceCalls.filter((item) => item.id !== id);
+      };
+
+      const handle: DeferredServiceCall = {
+        id,
+        params: recorded,
+        resolve: () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          if (this.autoApply) {
+            this.applyServiceEffect(recorded);
+          }
+          resolvePromise();
+        },
+        reject: (err = new Error("FakeHaClient service call rejected")) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          rejectPromise(err instanceof Error ? err : new Error(String(err)));
+        },
+        timeout: () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          rejectPromise(
+            new Error(`Service call ${recorded.domain}.${recorded.service} timed out`),
+          );
+        },
+      };
+
+      this.pendingServiceCalls.push(handle);
+    });
+  }
+
+  async getCameraCapabilities(entityId: string): Promise<CameraCapabilities> {
+    const configured = this.cameraCapabilities.get(entityId);
+    if (configured) {
+      return configured;
+    }
+    return {
+      snapshotUrl: "",
+      streamTypes: ["snapshot"],
+    };
+  }
+
+  setCameraCapabilities(entityId: string, caps: CameraCapabilities): void {
+    this.cameraCapabilities.set(entityId, caps);
+  }
+
+  getStates(): Record<string, HaEntityState> {
+    return cloneStates(this.states);
+  }
+
+  injectStates(states: Record<string, HaEntityState>): void {
+    for (const [entityId, state] of Object.entries(states)) {
+      this.states[entityId] = {
+        ...state,
+        attributes: { ...state.attributes },
+      };
+    }
+    this.notifyEntities();
+  }
+
+  setEntityState(entityId: string, state: HaEntityState): void {
+    this.states[entityId] = {
+      ...state,
+      entity_id: state.entity_id || entityId,
+      attributes: { ...state.attributes },
+    };
+    this.notifyEntities();
+  }
+
+  getServiceCalls(): CallServiceParams[] {
+    return [...this.serviceCalls];
+  }
+
+  clearServiceCalls(): void {
+    this.serviceCalls = [];
+  }
+
+  setDeferredServiceCalls(enabled: boolean): void {
+    this.deferredMode = enabled;
+  }
+
+  getPendingServiceCalls(): DeferredServiceCall[] {
+    return [...this.pendingServiceCalls];
+  }
+
+  emitConnectionStatus(status: ConnectionStatus): void {
+    this.status = status;
+    for (const listener of this.connectionListeners) {
+      listener(status);
+    }
+  }
+
+  simulateDisconnect(): void {
+    this.emitConnectionStatus("disconnected");
+  }
+
+  simulateReconnect(): void {
+    this.emitConnectionStatus("connected");
+  }
+
+  private notifyEntities(): void {
+    const snapshot = cloneStates(this.states);
+    for (const listener of this.entityListeners) {
+      listener(snapshot);
+    }
+  }
+
+  private applyServiceEffect(params: CallServiceParams): void {
+    const targetIds = extractTargetEntityIds(params);
+    if (targetIds.length === 0) {
+      return;
+    }
+
+    let changed = false;
+    for (const entityId of targetIds) {
+      const existing = this.states[entityId];
+      if (!existing) {
+        continue;
+      }
+
+      const next = this.computeNextEntityState(existing, params);
+      if (next) {
+        this.states[entityId] = next;
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      this.notifyEntities();
+    }
+  }
+
+  private computeNextEntityState(
+    current: HaEntityState,
+    params: CallServiceParams,
+  ): HaEntityState | null {
+    const now = new Date().toISOString();
+    const { domain, service, serviceData } = params;
+
+    if (domain === "light" || domain === "switch") {
+      if (service === "toggle") {
+        const nextState = current.state === "on" ? "off" : "on";
+        return {
+          ...current,
+          state: nextState,
+          attributes: {
+            ...current.attributes,
+            ...(nextState === "on" && current.attributes.brightness === 0
+              ? { brightness: 204 }
+              : {}),
+          },
+          last_updated: now,
+        };
+      }
+      if (service === "turn_on") {
+        return {
+          ...current,
+          state: "on",
+          attributes: {
+            ...current.attributes,
+            ...(serviceData ?? {}),
+          },
+          last_updated: now,
+        };
+      }
+      if (service === "turn_off") {
+        return {
+          ...current,
+          state: "off",
+          last_updated: now,
+        };
+      }
+    }
+
+    if (domain === "climate") {
+      if (service === "set_temperature" && typeof serviceData?.temperature === "number") {
+        return {
+          ...current,
+          attributes: {
+            ...current.attributes,
+            temperature: serviceData.temperature,
+          },
+          last_updated: now,
+        };
+      }
+      if (service === "set_hvac_mode" && typeof serviceData?.hvac_mode === "string") {
+        return {
+          ...current,
+          state: serviceData.hvac_mode,
+          last_updated: now,
+        };
+      }
+    }
+
+    if (domain === "cover") {
+      if (service === "open_cover") {
+        return {
+          ...current,
+          state: "open",
+          attributes: { ...current.attributes, current_position: 100 },
+          last_updated: now,
+        };
+      }
+      if (service === "close_cover") {
+        return {
+          ...current,
+          state: "closed",
+          attributes: { ...current.attributes, current_position: 0 },
+          last_updated: now,
+        };
+      }
+    }
+
+    return null;
+  }
+}

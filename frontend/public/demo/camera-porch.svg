@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450" width="800" height="450">
+  <defs>
+    <linearGradient id="cam-sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0b1220" />
+      <stop offset="100%" stop-color="#172338" />
+    </linearGradient>
+  </defs>
+  <rect width="800" height="450" fill="url(#cam-sky)" />
+  <rect x="28" y="24" width="744" height="402" rx="10" fill="none" stroke="#364c70" stroke-width="2" />
+  <path d="M 100 380 L 260 220 L 540 220 L 700 380" fill="none" stroke="#47638c" stroke-width="2.5" />
+  <circle cx="400" cy="210" r="36" fill="rgba(245, 158, 11, 0.25)" stroke="#f59e0b" stroke-width="2" />
+  <text x="52" y="64" fill="#9fb5d6" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18">DEMO CAM // FRONT PORCH // SNAPSHOT</text>
+  <text x="748" y="404" text-anchor="end" fill="#6f87ab" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="16">SIMULATED FEED</text>
+</svg>
