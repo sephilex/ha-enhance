@@ -9,7 +9,10 @@ import type {
   SummaryWidget,
 } from "../schema/dashboardConfig";
 import { useDashboardStore } from "../state/DashboardContext";
+import { FloorEnvironmentSummary } from "./FloorEnvironmentSummary";
+import { LightSummaryControls } from "./LightSummaryControls";
 import topBarStyles from "./PortraitTopBar.module.css";
+import { QuickControlTiles } from "./QuickControlTiles";
 import styles from "./Sidebar.module.css";
 
 function formatConnectionLabel(status: ConnectionStatus): string {
@@ -154,6 +157,7 @@ export interface SummarySlotProps {
  */
 export function SummarySlot({ extra }: SummarySlotProps) {
   const config = useDashboardStore((s) => s.config);
+  const activeFloorId = useDashboardStore((s) => s.activeFloorId);
   const entities = useDashboardStore((s) => s.entities);
   const confirmedEntities = useDashboardStore((s) => s.confirmedEntities);
   const hasEntitySnapshot = useDashboardStore((s) => s.hasEntitySnapshot);
@@ -161,13 +165,15 @@ export function SummarySlot({ extra }: SummarySlotProps) {
   const openEntityControl = useDashboardStore((s) => s.openEntityControl);
   const diagMessages = getDiagnosticsMessages(locale);
 
+  const { activeFloor } = resolveActiveFloorState(config, activeFloorId);
   const widgets = config?.summaryWidgets ?? [];
-  if (widgets.length === 0 && !extra) {
+  const hasEnvironment = Boolean(activeFloor?.environment);
+  if (widgets.length === 0 && !hasEnvironment && !extra) {
     return null;
   }
 
   return (
-    <div>
+    <div className={styles.sectionStack}>
       <h2 className={styles.sectionHeading}>Overview</h2>
       {widgets.length > 0 && (
         <ul className={styles.widgetList}>
@@ -212,6 +218,7 @@ export function SummarySlot({ extra }: SummarySlotProps) {
           })}
         </ul>
       )}
+      <FloorEnvironmentSummary />
       {extra}
     </div>
   );
@@ -243,10 +250,11 @@ export function QuickControlsSlot({ extra }: QuickControlsSlotProps) {
   }
 
   return (
-    <div>
+    <div className={styles.sectionStack}>
       {activeFloor && (
         <>
           <h2 className={styles.sectionHeading}>{activeFloor.name} Devices</h2>
+          <LightSummaryControls />
           <ul className={styles.deviceList}>
             {floorEntities.map((entity) => {
               const haState = entities[entity.entityId];
@@ -309,6 +317,7 @@ export function QuickControlsSlot({ extra }: QuickControlsSlotProps) {
               );
             })}
           </ul>
+          <QuickControlTiles />
         </>
       )}
       {extra}

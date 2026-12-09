@@ -84,6 +84,16 @@
   margin-bottom: 0.65rem;
 }
 
+.sectionStack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.sectionStack .sectionHeading {
+  margin-bottom: 0;
+}
+
 .floorList {
   display: flex;
   flex-direction: column;

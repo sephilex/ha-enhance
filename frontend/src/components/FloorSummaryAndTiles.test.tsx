@@ -631,7 +631,7 @@ describe("QuickControlTiles (#13)", () => {
 
       // Simulate post-merge rejection contract (callEntityService returning false)
       const originalCall = store.getState().callEntityService;
-      const failingCall = vi.fn(async () => false as unknown as void);
+      const failingCall = vi.fn(async () => false);
       act(() => {
         store.setState({
           callEntityService: failingCall,
