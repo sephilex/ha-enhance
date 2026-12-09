@@ -498,11 +498,11 @@ describe("LiveHaClient", () => {
     ]);
   });
 
-  it("advertises webrtc first when frontend_stream_type === webrtc and connected, and negotiates SDP via WS", async () => {
+  it("omits webrtc and negotiateWebRtc when frontend_stream_type === webrtc, falling back cleanly to hls -> mjpeg -> snapshot", async () => {
     const ctrl = createFakeTransport({
       initialEntities: {
-        "camera.demo_webrtc": {
-          entity_id: "camera.demo_webrtc",
+        "camera.demo_webrtc_hls": {
+          entity_id: "camera.demo_webrtc_hls",
           state: "streaming",
           attributes: {
             frontend_stream_type: "webrtc",
@@ -510,12 +510,21 @@ describe("LiveHaClient", () => {
             access_token: "rtc-tok",
           },
         },
-      },
-      onSendMessage: async (message) => {
-        if (message.type === "camera/webrtc/offer") {
-          return { answer: "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\n" };
-        }
-        throw new Error(`Unexpected message type: ${message.type}`);
+        "camera.demo_webrtc_mjpeg": {
+          entity_id: "camera.demo_webrtc_mjpeg",
+          state: "idle",
+          attributes: {
+            frontend_stream_type: "webrtc",
+            access_token: "mjpeg-tok",
+          },
+        },
+        "camera.demo_webrtc_snapshot": {
+          entity_id: "camera.demo_webrtc_snapshot",
+          state: "idle",
+          attributes: {
+            frontend_stream_type: "webrtc",
+          },
+        },
       },
     });
     const client = new LiveHaClient({
@@ -525,30 +534,30 @@ describe("LiveHaClient", () => {
     });
     await client.connect();
 
-    const caps = await client.getCameraCapabilities("camera.demo_webrtc");
-    expect(caps.streamTypes).toEqual(["webrtc", "hls", "mjpeg", "snapshot"]);
-    expect(typeof caps.negotiateWebRtc).toBe("function");
+    const hlsCaps = await client.getCameraCapabilities("camera.demo_webrtc_hls");
+    expect(hlsCaps.streamTypes).not.toContain("webrtc");
+    expect(hlsCaps.streamTypes).toEqual(["hls", "mjpeg", "snapshot"]);
+    expect(hlsCaps.negotiateWebRtc).toBeUndefined();
 
-    await expect(caps.negotiateWebRtc?.("offer-sdp-1")).resolves.toEqual({
-      answerSdp: "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\n",
-    });
-    expect(ctrl.harness.sentMessages).toEqual([
-      { type: "camera/webrtc/offer", entity_id: "camera.demo_webrtc", offer: "offer-sdp-1" },
-    ]);
+    const mjpegCaps = await client.getCameraCapabilities("camera.demo_webrtc_mjpeg");
+    expect(mjpegCaps.streamTypes).not.toContain("webrtc");
+    expect(mjpegCaps.streamTypes).toEqual(["mjpeg", "snapshot"]);
+    expect(mjpegCaps.negotiateWebRtc).toBeUndefined();
 
-    // Invalid response throws cleanly
-    ctrl.harness.conn.sendMessagePromise = async () => ({ unexpected: true }) as never;
-    await expect(caps.negotiateWebRtc?.("offer-sdp-2")).rejects.toThrow(/webrtc/i);
+    const snapCaps = await client.getCameraCapabilities("camera.demo_webrtc_snapshot");
+    expect(snapCaps.streamTypes).not.toContain("webrtc");
+    expect(snapCaps.streamTypes).toEqual(["snapshot"]);
+    expect(snapCaps.negotiateWebRtc).toBeUndefined();
   });
 
-  it("throws clean Errors when getStreamUrl or negotiateWebRtc is invoked while disconnected or on invalid WS response", async () => {
+  it("throws clean Errors when getStreamUrl is invoked while disconnected or on invalid WS response", async () => {
     const ctrl = createFakeTransport({
       initialEntities: {
         "camera.demo_cam": {
           entity_id: "camera.demo_cam",
           state: "idle",
           attributes: {
-            frontend_stream_type: "webrtc",
+            frontend_stream_type: "hls",
             supported_features: 2,
           },
         },
@@ -563,6 +572,7 @@ describe("LiveHaClient", () => {
     await client.connect();
 
     const caps = await client.getCameraCapabilities("camera.demo_cam");
+    expect(caps.negotiateWebRtc).toBeUndefined();
 
     // Invalid HLS response while connected throws cleanly
     await expect(caps.getStreamUrl?.("hls")).rejects.toThrow(/camera\/stream/i);
@@ -574,7 +584,6 @@ describe("LiveHaClient", () => {
     );
     await expect(caps.getStreamUrl?.("hls")).rejects.toThrow(/not connected/i);
     await expect(caps.getStreamUrl?.("mjpeg")).rejects.toThrow(/not connected/i);
-    await expect(caps.negotiateWebRtc?.("offer-sdp")).rejects.toThrow(/not connected/i);
   });
 
   it("cleans up subscriptions, connection listeners, cached state, and closes socket on disconnect", async () => {
@@ -969,5 +978,101 @@ describe("LiveHaClient OAuth2 mode", () => {
     // Invalid auth reconnect-error clears tokens
     harness.emitEvent("reconnect-error", ERR_INVALID_AUTH);
     expect(storage.getItem(HA_ENHANCE_OAUTH_STORAGE_KEY)).toBeNull();
+  });
+
+  it("awaits in-flight forced refresh for concurrent getAccessToken() callers instead of returning stale token", async () => {
+    const authData: AuthData = {
+      hassUrl: "http://homeassistant.local:8123",
+      clientId: "http://homeassistant.local:8123/",
+      expires: Date.now() + 300_000,
+      refresh_token: "rt-1",
+      access_token: "stale-tok",
+      expires_in: 300,
+    };
+
+    let refreshCount = 0;
+    let resolveRefresh!: () => void;
+    const fakeAuth = makeFakeOAuthAuth({
+      data: authData,
+      refreshAccessToken: vi.fn(() => {
+        refreshCount += 1;
+        return new Promise<void>((resolve) => {
+          resolveRefresh = () => {
+            authData.access_token = "fresh-tok";
+            authData.expires = Date.now() + 300_000;
+            resolve();
+          };
+        });
+      }),
+    });
+
+    const harness = createFakeConnection();
+    const client = new LiveHaClient<Auth, LiveHaConnection>({
+      hassUrl: "http://homeassistant.local:8123",
+      authMode: "oauth",
+      storage: createMemoryStorage(),
+      transport: {
+        createLongLivedTokenAuth: vi.fn(),
+        getAuth: vi.fn(async () => fakeAuth),
+        createConnection: vi.fn(async () => harness.conn),
+        subscribeEntities: () => () => undefined,
+        callService: async () => undefined,
+      },
+    });
+
+    // Prime oauthAuth with expired: false and accessToken: "stale-tok"
+    await expect(client.getAccessToken()).resolves.toBe("stale-tok");
+    expect(fakeAuth.expired).toBe(false);
+
+    const concurrentPromise = Promise.all([
+      client.getAccessToken({ forceRefresh: true }),
+      client.getAccessToken(),
+    ]);
+
+    await vi.waitFor(() => {
+      expect(refreshCount).toBe(1);
+    });
+    resolveRefresh();
+
+    const [forcedTok, concurrentTok] = await concurrentPromise;
+    expect(refreshCount).toBe(1);
+    expect(forcedTok).toBe("fresh-tok");
+    expect(concurrentTok).toBe("fresh-tok");
+  });
+
+  it("aborts connect() before createConnection when disconnect() runs while getAuth() is pending", async () => {
+    let resolveGetAuth!: (auth: Auth) => void;
+    const fakeAuth = makeFakeOAuthAuth();
+    const createConnectionSpy = vi.fn();
+
+    const client = new LiveHaClient<Auth, LiveHaConnection>({
+      hassUrl: "http://homeassistant.local:8123",
+      authMode: "oauth",
+      storage: createMemoryStorage(),
+      transport: {
+        createLongLivedTokenAuth: vi.fn(),
+        getAuth: vi.fn(
+          () =>
+            new Promise<Auth>((resolve) => {
+              resolveGetAuth = resolve;
+            }),
+        ),
+        createConnection: createConnectionSpy,
+        subscribeEntities: () => () => undefined,
+        callService: async () => undefined,
+      },
+    });
+
+    const connectPromise = client.connect();
+    expect(client.getConnectionStatus()).toBe("connecting");
+
+    await client.disconnect();
+    expect(client.getConnectionStatus()).toBe("disconnected");
+
+    resolveGetAuth(fakeAuth);
+    await connectPromise;
+
+    expect(createConnectionSpy).toHaveBeenCalledTimes(0);
+    expect(client.getConnectionStatus()).toBe("disconnected");
   });
 });

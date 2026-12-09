@@ -92,6 +92,7 @@ export class HttpConfigLoader implements ConfigLoader {
   private readonly expiresInSeconds: number;
   private readonly refreshMarginMs: number;
   private readonly nowMs: () => number;
+  private observedMinTtlMs: number;
 
   private readonly cache = new Map<string, CachedSignedUrl>();
   private readonly inFlight = new Map<string, PendingPathEntry>();
@@ -104,9 +105,30 @@ export class HttpConfigLoader implements ConfigLoader {
     this.fetchImpl = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
     this.expiresInSeconds = normalizeExpiresInSeconds(options.expiresInSeconds);
     const ttlMs = this.expiresInSeconds * 1000;
+    this.observedMinTtlMs = ttlMs;
     this.refreshMarginMs =
       options.refreshMarginMs ?? Math.min(DEFAULT_REFRESH_MARGIN_MS, Math.floor(ttlMs * 0.2));
     this.nowMs = options.nowMs ?? (() => Date.now());
+  }
+
+  getRefreshIntervalMs(): number {
+    const effectiveTtlMs = Math.min(this.expiresInSeconds * 1000, this.observedMinTtlMs);
+    const marginOffsetMs = Math.max(1_000, Math.floor(this.refreshMarginMs / 2));
+    return Math.max(1_000, effectiveTtlMs - marginOffsetMs);
+  }
+
+  invalidateAssetCache(relativePath?: string): void {
+    if (relativePath === undefined) {
+      this.cache.clear();
+      return;
+    }
+    if (EXTERNAL_PROTOCOL_RE.test(relativePath)) {
+      return;
+    }
+    const cleanPath = relativePath.replace(/^\/+/, "");
+    if (cleanPath) {
+      this.cache.delete(cleanPath);
+    }
   }
 
   async loadRawConfig(): Promise<unknown> {
@@ -258,7 +280,11 @@ export class HttpConfigLoader implements ConfigLoader {
         payload.expires_in > 0
           ? payload.expires_in
           : this.expiresInSeconds;
-      const expiresAtMs = this.nowMs() + ttlSeconds * 1000;
+      const ttlMs = ttlSeconds * 1000;
+      if (ttlMs < this.observedMinTtlMs) {
+        this.observedMinTtlMs = ttlMs;
+      }
+      const expiresAtMs = this.nowMs() + ttlMs;
 
       for (const relPath of paths) {
         const entry = this.inFlight.get(relPath);

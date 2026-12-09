@@ -1124,11 +1124,13 @@ describe("Floorplan2DViewport — Local pinch-zoom, bounded pan & tap disambigua
       ],
     };
 
+    const invalidateAssetCache = vi.fn();
     const configLoader: ConfigLoader = {
       async loadConfig() {
         return config;
       },
       resolveAssetUrl,
+      invalidateAssetCache,
     };
     const haClient = new FakeHaClient(
       {
@@ -1155,13 +1157,14 @@ describe("Floorplan2DViewport — Local pinch-zoom, bounded pan & tap disambigua
 
     const callsAfterInit = resolveAssetUrl.mock.calls.length;
 
-    // First image error triggers re-sign refresh -> updates to authSig=v2
+    // First image error triggers forced re-sign refresh -> invalidates cache and updates to authSig=v2
     version = 2;
     await act(async () => {
       fireEvent.error(baseImg);
       await Promise.resolve();
     });
 
+    expect(invalidateAssetCache).toHaveBeenCalledTimes(1);
     await vi.waitFor(() => {
       expect(baseImg.getAttribute("src")).toContain("authSig=v2");
       expect(overlayImg.getAttribute("src")).toContain("authSig=v2");

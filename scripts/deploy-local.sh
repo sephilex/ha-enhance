@@ -69,6 +69,23 @@ reject_placeholder() {
   fi
 }
 
+validate_target_dir() {
+  local name="$1"
+  local raw="$2"
+  local normalized="${raw}"
+  while [[ "${normalized}" == */ && "${normalized}" != "/" ]]; do
+    normalized="${normalized%/}"
+  done
+  local target_base
+  local parent_base
+  target_base="$(basename "${normalized}")"
+  parent_base="$(basename "$(dirname "${normalized}")")"
+  if [[ "${target_base}" != "ha_enhance" || "${parent_base}" != "custom_components" ]]; then
+    echo "Error: ${name} ('${raw}') must end with 'custom_components/ha_enhance' (refusing rsync --delete on unexpected target path)." >&2
+    exit 1
+  fi
+}
+
 HA_DEPLOY_MODE="${HA_DEPLOY_MODE:-}"
 if [[ "${HA_DEPLOY_MODE}" != "mount" && "${HA_DEPLOY_MODE}" != "ssh" ]]; then
   echo "Error: HA_DEPLOY_MODE must be 'mount' or 'ssh' (got '${HA_DEPLOY_MODE}')." >&2
@@ -77,7 +94,8 @@ fi
 
 if [[ "${HA_DEPLOY_MODE}" == "mount" ]]; then
   reject_placeholder "HA_TARGET_DIR" "${HA_TARGET_DIR:-}"
-  TARGET_PARENT="$(dirname "${HA_TARGET_DIR}")"
+  validate_target_dir "HA_TARGET_DIR" "${HA_TARGET_DIR}"
+  TARGET_PARENT="$(dirname "${HA_TARGET_DIR%/}")"
   if [[ ! -d "${TARGET_PARENT}" ]]; then
     echo "Error: target parent directory '${TARGET_PARENT}' does not exist or is not mounted." >&2
     exit 1
@@ -86,6 +104,7 @@ else
   reject_placeholder "HA_SSH_HOST" "${HA_SSH_HOST:-}"
   reject_placeholder "HA_SSH_USER" "${HA_SSH_USER:-}"
   reject_placeholder "HA_SSH_TARGET_DIR" "${HA_SSH_TARGET_DIR:-}"
+  validate_target_dir "HA_SSH_TARGET_DIR" "${HA_SSH_TARGET_DIR}"
 fi
 
 if [[ "${SKIP_BUILD}" -eq 0 ]]; then
@@ -120,8 +139,8 @@ if [[ "${HA_DEPLOY_MODE}" == "mount" ]]; then
   if [[ "${DRY_RUN}" -eq 0 ]]; then
     mkdir -p "${HA_TARGET_DIR}"
   fi
-  echo "Syncing '${SRC_DIR}/' -> '${HA_TARGET_DIR}/' (mount mode)..."
-  rsync "${RSYNC_ARGS[@]}" "${SRC_DIR}/" "${HA_TARGET_DIR}/"
+  echo "Syncing '${SRC_DIR}/' -> '${HA_TARGET_DIR%/}/' (mount mode)..."
+  rsync "${RSYNC_ARGS[@]}" "${SRC_DIR}/" "${HA_TARGET_DIR%/}/"
 else
   SSH_DEST="${HA_SSH_USER}@${HA_SSH_HOST}:${HA_SSH_TARGET_DIR%/}/"
   echo "Syncing '${SRC_DIR}/' -> '${SSH_DEST}' (ssh mode)..."

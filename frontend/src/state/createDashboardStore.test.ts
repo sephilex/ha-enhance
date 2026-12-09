@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { HttpConfigLoader } from "../adapters/httpConfigLoader";
 import type { ConfigLoader } from "../contracts";
 import { DEMO_DASHBOARD_CONFIG } from "../demo/demoConfig";
 import { createDemoHaClient } from "../demo/demoConfigLoader";
@@ -88,6 +89,83 @@ describe("createDashboardStore signed asset URL refresh", () => {
     await Promise.all([store.getState().refreshAssetUrls(), store.getState().refreshAssetUrls()]);
 
     expect(store.getState().assetUrls).toBe(initialAssetUrlsRef);
+    cleanup();
+  });
+
+  it("re-signs asset URLs via real HttpConfigLoader periodic refresh BEFORE 300s TTL expiry", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-09T12:00:00Z"));
+
+    let signCalls = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/api/ha_enhance/config")) {
+        return new Response(JSON.stringify(DEMO_DASHBOARD_CONFIG), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.endsWith("/api/ha_enhance/sign-paths")) {
+        signCalls += 1;
+        const body = JSON.parse(String(init?.body)) as { paths: string[] };
+        const signed_paths: Record<string, string> = {};
+        for (const p of body.paths) {
+          signed_paths[p] = `/api/ha_enhance/assets/${p}?authSig=sig-${signCalls}`;
+        }
+        return new Response(JSON.stringify({ signed_paths, expires_in: 300 }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    });
+
+    const loader = new HttpConfigLoader({
+      baseUrl: "",
+      getAccessToken: async () => "oauth-token",
+      fetchImpl: fetchMock as unknown as typeof fetch,
+      expiresInSeconds: 300,
+    });
+    const haClient = createDemoHaClient();
+    const store = createDashboardStore(haClient, loader);
+
+    const cleanup = await store.getState().initialize();
+    const baseImagePath = DEMO_DASHBOARD_CONFIG.floors[0]!.v2d.baseImage;
+
+    expect(signCalls).toBe(1);
+    expect(store.getState().assetUrls[baseImagePath]).toContain("?authSig=sig-1");
+
+    // Advance from 0 to 285_000ms (still before 300_000ms TTL expiry)
+    await vi.advanceTimersByTimeAsync(285_000);
+
+    expect(signCalls).toBe(2);
+    expect(store.getState().assetUrls[baseImagePath]).toContain("?authSig=sig-2");
+
+    cleanup();
+  });
+
+  it("invalidates asset cache when refreshAssetUrls({ force: true }) is called", async () => {
+    const invalidateAssetCache = vi.fn();
+    let version = 1;
+    const configLoader: ConfigLoader = {
+      async loadConfig() {
+        return DEMO_DASHBOARD_CONFIG;
+      },
+      resolveAssetUrl: vi.fn(async (relPath: string) => `/api/ha_enhance/assets/${relPath}?authSig=v${version}`),
+      invalidateAssetCache,
+    };
+    const haClient = createDemoHaClient();
+    const store = createDashboardStore(haClient, configLoader, {
+      assetRefreshIntervalMs: 0,
+    });
+
+    const cleanup = await store.getState().initialize();
+    version = 2;
+    await store.getState().refreshAssetUrls({ force: true });
+
+    expect(invalidateAssetCache).toHaveBeenCalledTimes(1);
+    const baseImagePath = DEMO_DASHBOARD_CONFIG.floors[0]!.v2d.baseImage;
+    expect(store.getState().assetUrls[baseImagePath]).toContain("authSig=v2");
     cleanup();
   });
 });

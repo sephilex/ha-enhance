@@ -140,6 +140,7 @@ export function CameraPreviewPanel({
   const epochRef = useRef(0);
   const activeTierRef = useRef<CameraStreamType | null>(null);
   const chainRef = useRef<CameraStreamType[]>([]);
+  const isHiddenRef = useRef(false);
 
   activeTierRef.current = activeTier;
   chainRef.current = chain;
@@ -183,9 +184,17 @@ export function CameraPreviewPanel({
 
   const advanceFromFailedTier = useCallback(
     (failedTier: CameraStreamType) => {
+      if (
+        isHiddenRef.current ||
+        (typeof document !== "undefined" && document.visibilityState === "hidden") ||
+        activeTierRef.current !== failedTier
+      ) {
+        return;
+      }
       teardownStreamResources();
       setMjpegUrl(null);
       const next = nextFallbackTier(chainRef.current, failedTier);
+      activeTierRef.current = next;
       setActiveTier(next);
       setStreamPhase(next === "snapshot" ? "fallback" : next ? "connecting" : "idle");
     },
@@ -201,8 +210,10 @@ export function CameraPreviewPanel({
         return;
       }
       if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        isHiddenRef.current = true;
         return;
       }
+      isHiddenRef.current = false;
 
       teardownStreamResources();
       const epoch = epochRef.current;
@@ -212,6 +223,7 @@ export function CameraPreviewPanel({
       setLoadingCaps(true);
       setCapabilities(null);
       setChain([]);
+      activeTierRef.current = null;
       setActiveTier(null);
       setStreamPhase("idle");
       setSnapshotSrc("");
@@ -229,7 +241,8 @@ export function CameraPreviewPanel({
           setLoadingCaps(false);
           setCapabilities(caps);
           setChain(resolvedChain);
-          setSnapshotSrc(caps.snapshotUrl);
+          setSnapshotSrc(caps.snapshotUrl.trim());
+          activeTierRef.current = initialTier;
           setActiveTier(initialTier);
           setStreamPhase(
             initialTier === "snapshot"
@@ -246,6 +259,7 @@ export function CameraPreviewPanel({
           setLoadingCaps(false);
           setCapabilities({ snapshotUrl: "", streamTypes: ["snapshot"] });
           setChain([]);
+          activeTierRef.current = null;
           setActiveTier(null);
           setSnapshotSrc("");
           setStreamPhase("idle");
@@ -257,11 +271,14 @@ export function CameraPreviewPanel({
         return;
       }
       if (document.visibilityState === "hidden") {
+        isHiddenRef.current = true;
+        activeTierRef.current = null;
         teardownStreamResources();
         setMjpegUrl(null);
         setActiveTier(null);
         setStreamPhase("idle");
       } else if (document.visibilityState === "visible") {
+        isHiddenRef.current = false;
         setRestartSeq((seq) => seq + 1);
       }
     };
@@ -397,11 +414,22 @@ export function CameraPreviewPanel({
         if (isStale()) {
           return;
         }
-        const stream =
-          event.streams?.[0] ??
-          (typeof MediaStream === "function" ? new MediaStream([event.track]) : null);
+        let stream = event.streams?.[0] ?? null;
+        if (!stream && typeof MediaStream === "function") {
+          if (
+            videoEl.srcObject instanceof MediaStream &&
+            typeof videoEl.srcObject.addTrack === "function"
+          ) {
+            videoEl.srcObject.addTrack(event.track);
+            stream = videoEl.srcObject;
+          } else {
+            stream = new MediaStream([event.track]);
+          }
+        }
         if (stream) {
-          videoEl.srcObject = stream;
+          if (videoEl.srcObject !== stream) {
+            videoEl.srcObject = stream;
+          }
           if (typeof videoEl.play === "function") {
             void videoEl.play().catch(() => {
               // Autoplay rejections on muted inline video are tolerated; timeout/error handles stall.
@@ -564,7 +592,11 @@ export function CameraPreviewPanel({
     (activeTier === null || activeTier === "snapshot");
 
   const handleMjpegLoad = () => {
-    if (activeTierRef.current !== "mjpeg") {
+    if (
+      isHiddenRef.current ||
+      (typeof document !== "undefined" && document.visibilityState === "hidden") ||
+      activeTierRef.current !== "mjpeg"
+    ) {
       return;
     }
     if (negotiationTimerRef.current !== null) {
@@ -575,9 +607,14 @@ export function CameraPreviewPanel({
   };
 
   const handleMjpegError = () => {
-    if (activeTierRef.current === "mjpeg") {
-      advanceFromFailedTier("mjpeg");
+    if (
+      isHiddenRef.current ||
+      (typeof document !== "undefined" && document.visibilityState === "hidden") ||
+      activeTierRef.current !== "mjpeg"
+    ) {
+      return;
     }
+    advanceFromFailedTier("mjpeg");
   };
 
   return (

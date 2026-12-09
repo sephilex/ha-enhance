@@ -129,7 +129,7 @@ export function Floorplan2DViewport({ activeFloorId }: ViewportSlotProps) {
         return;
       }
       assetRetryCountRef.current.set(assetPath, attempts + 1);
-      void refreshAssetUrls().catch(() => undefined);
+      void refreshAssetUrls({ force: true }).catch(() => undefined);
     },
     [refreshAssetUrls],
   );

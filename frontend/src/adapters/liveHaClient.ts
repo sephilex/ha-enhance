@@ -265,28 +265,37 @@ export class LiveHaClient<
     let auth = await this.resolveOAuthAuth();
     let oauthLike = auth as unknown as OAuthAuthLike;
 
-    const shouldRefresh =
-      (options?.forceRefresh === true || oauthLike.expired === true) &&
-      typeof oauthLike.refreshAccessToken === "function";
+    if (this.oauthRefreshPromise) {
+      await this.oauthRefreshPromise;
+      auth = await this.resolveOAuthAuth();
+      oauthLike = auth as unknown as OAuthAuthLike;
+    } else {
+      const shouldRefresh =
+        (options?.forceRefresh === true || oauthLike.expired === true) &&
+        typeof oauthLike.refreshAccessToken === "function";
 
-    if (shouldRefresh) {
-      if (!this.oauthRefreshPromise) {
-        this.oauthRefreshPromise = oauthLike.refreshAccessToken!().finally(() => {
-          this.oauthRefreshPromise = null;
+      if (shouldRefresh) {
+        const refreshPromise = (async () => {
+          try {
+            await oauthLike.refreshAccessToken!();
+          } catch (err) {
+            if (isInvalidAuthError(err)) {
+              this.saveTokens(null);
+              this.oauthAuth = null;
+              await this.resolveOAuthAuth();
+            } else {
+              throw normalizeHaError(err);
+            }
+          }
+        })().finally(() => {
+          if (this.oauthRefreshPromise === refreshPromise) {
+            this.oauthRefreshPromise = null;
+          }
         });
-      }
-
-      try {
-        await this.oauthRefreshPromise;
-      } catch (err) {
-        if (isInvalidAuthError(err)) {
-          this.saveTokens(null);
-          this.oauthAuth = null;
-          auth = await this.resolveOAuthAuth();
-          oauthLike = auth as unknown as OAuthAuthLike;
-        } else {
-          throw normalizeHaError(err);
-        }
+        this.oauthRefreshPromise = refreshPromise;
+        await refreshPromise;
+        auth = await this.resolveOAuthAuth();
+        oauthLike = auth as unknown as OAuthAuthLike;
       }
     }
 
@@ -388,16 +397,14 @@ export class LiveHaClient<
       typeof rawStreamType === "string" ? rawStreamType.trim().toLowerCase() : "";
     const connected = this.isConnected();
 
-    const supportsWebRtc = frontendStreamType === "webrtc" && connected;
     const supportsHls =
       (typeof supportedFeatures === "number" &&
         Number.isFinite(supportedFeatures) &&
         (supportedFeatures & CAMERA_ENTITY_FEATURE_STREAM) !== 0) ||
       frontendStreamType === "hls";
-    const supportsMjpeg =
-      accessToken.length > 0 || ((supportsHls || supportsWebRtc) && connected);
+    const supportsMjpeg = accessToken.length > 0 || (supportsHls && connected);
 
-    if (!supportsWebRtc && !supportsHls && !supportsMjpeg) {
+    if (!supportsHls && !supportsMjpeg) {
       return {
         snapshotUrl,
         streamTypes: ["snapshot"],
@@ -405,9 +412,6 @@ export class LiveHaClient<
     }
 
     const streamTypes: CameraStreamType[] = [];
-    if (supportsWebRtc) {
-      streamTypes.push("webrtc");
-    }
     if (supportsHls) {
       streamTypes.push("hls");
     }
@@ -447,53 +451,11 @@ export class LiveHaClient<
       throw new Error(`Unsupported camera stream type: ${type}`);
     };
 
-    const capabilities: CameraCapabilities = {
+    return {
       snapshotUrl,
       streamTypes,
       getStreamUrl,
     };
-
-    if (supportsWebRtc) {
-      capabilities.negotiateWebRtc = async (
-        offerSdp: string,
-        signal?: AbortSignal,
-      ): Promise<{ answerSdp: string }> => {
-        if (signal?.aborted) {
-          throw new Error("WebRTC negotiation aborted");
-        }
-        const conn = this.requireConnectedConn();
-        try {
-          const result = await conn.sendMessagePromise<{
-            answer?: unknown;
-            answerSdp?: unknown;
-            sdp?: unknown;
-          }>({
-            type: "camera/webrtc/offer",
-            entity_id: entityId,
-            offer: offerSdp,
-          });
-          if (signal?.aborted) {
-            throw new Error("WebRTC negotiation aborted");
-          }
-          const candidate =
-            typeof result?.answer === "string"
-              ? result.answer
-              : typeof result?.answerSdp === "string"
-                ? result.answerSdp
-                : typeof result?.sdp === "string"
-                  ? result.sdp
-                  : "";
-          if (!candidate.trim()) {
-            throw new Error("Home Assistant camera/webrtc/offer returned an invalid response");
-          }
-          return { answerSdp: candidate };
-        } catch (err) {
-          throw normalizeHaError(err);
-        }
-      };
-    }
-
-    return capabilities;
   }
 
   async signPath(path: string, expiresSeconds?: number): Promise<string> {
@@ -629,6 +591,11 @@ export class LiveHaClient<
         this.authMode === "oauth"
           ? await this.resolveOAuthAuth()
           : this.transport.createLongLivedTokenAuth(this.hassUrl, this.token);
+
+      if (epoch !== this.connectEpoch) {
+        return;
+      }
+
       createdConn = await this.transport.createConnection({ auth });
 
       if (epoch !== this.connectEpoch) {

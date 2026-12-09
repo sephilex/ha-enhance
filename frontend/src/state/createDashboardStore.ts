@@ -45,7 +45,7 @@ export interface DashboardStoreOptions {
 }
 
 const MAX_TOASTS = 5;
-const DEFAULT_ASSET_REFRESH_INTERVAL_MS = 240_000;
+const DEFAULT_ASSET_REFRESH_INTERVAL_MS = 285_000;
 
 export interface ToastNotification {
   id: string;
@@ -92,7 +92,7 @@ export interface DashboardStoreState {
   diagnosticsOpen: boolean;
 
   initialize: () => Promise<() => void>;
-  refreshAssetUrls: () => Promise<void>;
+  refreshAssetUrls: (options?: { force?: boolean }) => Promise<void>;
   setActiveFloor: (floorId: string) => void;
   openEntityControl: (entityId: string, mode?: ModalMode) => void;
   closeEntityControl: () => void;
@@ -211,6 +211,7 @@ export function createDashboardStore(
   let toastSeq = 0;
   let activeInitEpoch = 0;
   let refreshAssetUrlsPromise: Promise<void> | null = null;
+  let refreshInFlightForced = false;
   let activeCleanupAssetRefresh: (() => void) | null = null;
   let rawConfigPayload: unknown;
   let hasRawConfigPayload = false;
@@ -404,7 +405,9 @@ export function createDashboardStore(
               });
 
               const intervalMs =
-                options.assetRefreshIntervalMs ?? DEFAULT_ASSET_REFRESH_INTERVAL_MS;
+                options.assetRefreshIntervalMs ??
+                configLoader.getRefreshIntervalMs?.() ??
+                DEFAULT_ASSET_REFRESH_INTERVAL_MS;
               if (intervalMs > 0) {
                 refreshTimerId = setInterval(() => {
                   if (!active || initEpoch !== activeInitEpoch) {
@@ -453,7 +456,7 @@ export function createDashboardStore(
       };
     },
 
-    async refreshAssetUrls() {
+    async refreshAssetUrls(refreshOptions?: { force?: boolean }) {
       const config = get().config;
       if (!config) {
         return;
@@ -462,12 +465,21 @@ export function createDashboardStore(
       if (assetPaths.length === 0) {
         return;
       }
+      const force = refreshOptions?.force === true;
       if (refreshAssetUrlsPromise) {
-        return refreshAssetUrlsPromise;
+        if (!force || refreshInFlightForced) {
+          return refreshAssetUrlsPromise;
+        }
+        await refreshAssetUrlsPromise.catch(() => undefined);
+        return get().refreshAssetUrls({ force: true });
       }
 
       const startEpoch = activeInitEpoch;
+      refreshInFlightForced = force;
       const promise = (async () => {
+        if (force) {
+          configLoader.invalidateAssetCache?.();
+        }
         const nextAssetUrls = await resolveAllAssetUrls(configLoader, assetPaths);
         if (startEpoch !== activeInitEpoch) {
           return;
@@ -478,6 +490,7 @@ export function createDashboardStore(
       })().finally(() => {
         if (refreshAssetUrlsPromise === promise) {
           refreshAssetUrlsPromise = null;
+          refreshInFlightForced = false;
         }
       });
 

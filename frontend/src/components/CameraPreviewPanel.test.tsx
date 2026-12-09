@@ -57,6 +57,9 @@ class MockMediaStream {
   constructor(tracks: Array<{ stop: ReturnType<typeof vi.fn> }> = [{ stop: vi.fn() }]) {
     this.tracks = tracks;
   }
+  addTrack(track: { stop: ReturnType<typeof vi.fn> }) {
+    this.tracks.push(track);
+  }
   getTracks() {
     return this.tracks;
   }
@@ -647,5 +650,93 @@ describe("CameraPreviewPanel & ModalHost single-camera behavior", () => {
     });
 
     expect(instances).toHaveLength(0);
+  });
+
+  it("ignores synchronous MJPEG onError fired during visibilitychange hidden teardown without falling back to Snapshot", async () => {
+    const client = new FakeHaClient();
+    client.setCameraCapabilities("camera.front_porch", {
+      snapshotUrl: "  /demo/camera-porch.svg  ",
+      streamTypes: ["mjpeg", "snapshot"],
+      getStreamUrl: vi.fn(async () => "https://homeassistant.local/mjpeg"),
+    });
+
+    let visState = "visible";
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => visState,
+    });
+
+    render(
+      <CameraPreviewPanel
+        entityId="camera.front_porch"
+        label="Front Porch"
+        haClient={client}
+      />,
+    );
+
+    await flushPromises();
+
+    // Trimmed snapshotUrl and MJPEG img mounted
+    expect(screen.getByRole("img", { name: /Front Porch snapshot/i })).toHaveAttribute(
+      "src",
+      "/demo/camera-porch.svg",
+    );
+    const mjpegImg = screen.getByRole("img", { name: /Front Porch live stream/i });
+    expect(mjpegImg).toHaveAttribute("src", "https://homeassistant.local/mjpeg");
+
+    // Synchronously dispatch visibilitychange=hidden and fire error on MJPEG <img> in the same turn
+    visState = "hidden";
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      fireEvent.error(mjpegImg);
+    });
+    await flushPromises();
+
+    expect(screen.queryByText("Snapshot")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Connecting/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: /Front Porch live stream/i })).not.toBeInTheDocument();
+  });
+
+  it("appends separate WebRTC tracks onto the existing MediaStream when event.streams is empty", async () => {
+    const client = new FakeHaClient();
+    const { MockRTCPeerConnection, instances } = createRtcConstructorMock();
+    vi.stubGlobal("RTCPeerConnection", MockRTCPeerConnection);
+    vi.stubGlobal("MediaStream", MockMediaStream);
+
+    client.setCameraCapabilities("camera.front_porch", {
+      snapshotUrl: "/demo/camera-porch.svg",
+      streamTypes: ["webrtc", "snapshot"],
+      negotiateWebRtc: vi.fn(async () => ({ answerSdp: "v=0" })),
+    });
+
+    const { container } = render(
+      <CameraPreviewPanel
+        entityId="camera.front_porch"
+        label="Front Porch"
+        haClient={client}
+        playbackProbe={{
+          RTCPeerConnection: MockRTCPeerConnection,
+          createVideoElement: () => ({ canPlayType: () => "" }),
+        }}
+      />,
+    );
+
+    await flushPromises();
+    const videoEl = container.querySelector("video") as HTMLVideoElement;
+    const track1 = { stop: vi.fn() };
+    const track2 = { stop: vi.fn() };
+
+    act(() => {
+      instances[0]?.ontrack?.({ streams: [], track: track1 });
+    });
+    const firstStream = videoEl.srcObject as unknown as MockMediaStream;
+    expect(firstStream).toBeInstanceOf(MockMediaStream);
+    expect(firstStream.getTracks()).toEqual([track1]);
+
+    act(() => {
+      instances[0]?.ontrack?.({ streams: [], track: track2 });
+    });
+    expect(videoEl.srcObject).toBe(firstStream);
+    expect(firstStream.getTracks()).toEqual([track1, track2]);
   });
 });

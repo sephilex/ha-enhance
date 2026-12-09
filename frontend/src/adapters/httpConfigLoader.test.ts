@@ -267,4 +267,47 @@ describe("HttpConfigLoader", () => {
     await expect(missingPromise).rejects.toThrow(/missing|signed/i);
     expect(getAccessToken).toHaveBeenNthCalledWith(2, { forceRefresh: true });
   });
+
+  it("computes getRefreshIntervalMs inside refreshMarginMs, tracks shorter observed server TTLs, and supports invalidateAssetCache", async () => {
+    let signVersion = 0;
+    let serverExpiresIn = 300;
+    const fetchSpy = vi.fn(async (_url: string, init?: RequestInit) => {
+      signVersion += 1;
+      const body = JSON.parse(String(init?.body)) as { paths: string[] };
+      const signed_paths: Record<string, string> = {};
+      for (const p of body.paths) {
+        signed_paths[p] = `/api/ha_enhance/assets/${p}?authSig=v${signVersion}`;
+      }
+      return makeJsonResponse({ signed_paths, expires_in: serverExpiresIn });
+    });
+
+    const loader = new HttpConfigLoader({
+      baseUrl: "",
+      getAccessToken: async () => "token-1",
+      fetchImpl: fetchSpy as unknown as typeof fetch,
+      expiresInSeconds: 300,
+    });
+
+    // Default 300s TTL & 30s margin -> 285_000ms (inside 30s margin before 300s expiry)
+    expect(loader.getRefreshIntervalMs()).toBe(285_000);
+
+    const url1 = await loader.resolveAssetUrl("/floors/main.png");
+    expect(url1).toContain("authSig=v1");
+
+    // Invalidate single normalized path -> forces re-sign for that path
+    loader.invalidateAssetCache("/floors/main.png");
+    serverExpiresIn = 60;
+    const url2 = await loader.resolveAssetUrl("floors/main.png");
+    expect(url2).toContain("authSig=v2");
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+
+    // Shorter server TTL (60s) lowers getRefreshIntervalMs() to 60_000 - 15_000 = 45_000ms
+    expect(loader.getRefreshIntervalMs()).toBe(45_000);
+
+    // Invalidate all entries -> next resolveAssetUrl re-signs
+    loader.invalidateAssetCache();
+    const url3 = await loader.resolveAssetUrl("floors/main.png");
+    expect(url3).toContain("authSig=v3");
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+  });
 });
