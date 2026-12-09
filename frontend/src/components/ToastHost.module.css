@@ -1,0 +1,107 @@
+.region {
+  position: relative;
+}
+
+.stack {
+  position: fixed;
+  inset: auto 1rem 1rem auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  width: min(380px, calc(100vw - 2rem));
+  max-width: calc(100vw - 2rem);
+  max-height: calc(100vh - 2rem);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  z-index: 900;
+  opacity: 1;
+  transition: opacity 160ms ease, transform 160ms ease, display 160ms ease, overlay 160ms ease;
+  transition-behavior: allow-discrete;
+}
+
+.stackEmpty {
+  display: none;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.toast {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.8rem 0.95rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border-strong);
+  background: var(--color-surface-glass-strong);
+  color: var(--color-text-primary);
+  box-shadow: var(--shadow-glass);
+  font-size: 0.9rem;
+  line-height: 1.45;
+  max-width: 100%;
+}
+
+.toastError {
+  border-color: rgba(239, 68, 68, 0.6);
+  background: rgba(58, 13, 18, 0.95);
+}
+
+.toastWarning {
+  border-color: rgba(245, 158, 11, 0.6);
+  background: rgba(52, 32, 8, 0.95);
+}
+
+.toastInfo {
+  border-color: var(--color-border-strong);
+}
+
+.message {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.closeButton {
+  flex-shrink: 0;
+  min-block-size: 44px;
+  min-inline-size: 44px;
+  padding: 0.4rem 0.75rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border-strong);
+  background: var(--color-surface-card);
+  color: var(--color-text-primary);
+  font-size: 0.85rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.closeButton:hover {
+  background: var(--color-surface-card-hover);
+}
+
+@media (max-width: 480px) {
+  .stack {
+    left: 0.75rem;
+    right: 0.75rem;
+    bottom: 0.75rem;
+    width: auto;
+    max-width: none;
+    max-height: calc(100vh - 1.5rem);
+  }
+
+  .toast {
+    flex-wrap: wrap;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stack,
+  .toast {
+    transition-duration: 0.01s;
+  }
+}
