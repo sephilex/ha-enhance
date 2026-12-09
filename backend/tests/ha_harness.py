@@ -142,12 +142,12 @@ class HomeAssistantView:
 
 def _request_handler_factory(
     view: HomeAssistantView,
-    handler: Callable[[web.Request], Any],
+    handler: Callable[..., Any],
 ) -> Callable[[web.Request], Any]:
     async def handle(request: web.Request) -> web.StreamResponse:
         if view.requires_auth and not request.get(KEY_AUTHENTICATED, False):
             return web.Response(status=401, text="401: Unauthorized")
-        result = handler(request)
+        result = handler(request, **request.match_info)
         if inspect.isawaitable(result):
             return await result
         return result
