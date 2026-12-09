@@ -3,6 +3,7 @@ import type { CallServiceParams, HaEntityState } from "../contracts";
 export const DEFAULT_DOMAIN_TIMEOUTS_MS: Record<string, number> = {
   light: 3000,
   switch: 3000,
+  input_boolean: 3000,
   climate: 6000,
   cover: 15000,
   default: 5000,
@@ -88,6 +89,45 @@ export function computeOptimisticPatch(
       };
 
   const { domain, service, serviceData } = params;
+
+  if (domain === "input_boolean") {
+    if (service === "toggle") {
+      if (currentEffective?.state !== "on" && currentEffective?.state !== "off") {
+        return null;
+      }
+      const nextState = currentEffective.state === "on" ? "off" : "on";
+      return {
+        optimisticEntity: {
+          ...base,
+          state: nextState,
+        },
+        expectedState: nextState,
+        expectedAttributes: {},
+      };
+    }
+
+    if (service === "turn_on") {
+      return {
+        optimisticEntity: {
+          ...base,
+          state: "on",
+        },
+        expectedState: "on",
+        expectedAttributes: {},
+      };
+    }
+
+    if (service === "turn_off") {
+      return {
+        optimisticEntity: {
+          ...base,
+          state: "off",
+        },
+        expectedState: "off",
+        expectedAttributes: {},
+      };
+    }
+  }
 
   if (domain === "light" || domain === "switch") {
     if (service === "toggle") {

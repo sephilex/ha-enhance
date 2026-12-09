@@ -37,12 +37,40 @@ export const FloorV2dSchema = z.strictObject({
   overlays: z.array(FloorOverlaySchema).optional(),
 });
 
+export const FloorEnvironmentSchema = z.strictObject({
+  temperatureEntityId: z.string().min(1).optional(),
+  humidityEntityId: z.string().min(1).optional(),
+  weatherEntityId: z.string().min(1).optional(),
+  powerEntityId: z.string().min(1).optional(),
+  energyEntityId: z.string().min(1).optional(),
+  occupancyEntityIds: z.array(z.string().min(1)).optional(),
+});
+
+export const QuickTileKindSchema = z.enum([
+  "switch",
+  "input_boolean",
+  "script",
+  "scene",
+  "climate",
+  "cover",
+]);
+
+export const QuickTileSchema = z.strictObject({
+  id: z.string().min(1),
+  entityId: z.string().min(1),
+  label: z.string().min(1),
+  kind: QuickTileKindSchema,
+  icon: z.string().min(1).optional(),
+});
+
 export const FloorSchema = z.strictObject({
   id: z.string().min(1),
   name: z.string().min(1),
   order: z.number().int(),
   v2d: FloorV2dSchema,
   v3d: z.record(z.string(), z.unknown()).optional(),
+  environment: FloorEnvironmentSchema.optional(),
+  quickTiles: z.array(QuickTileSchema).optional(),
 });
 
 export const EntityV2dPlacementSchema = z.strictObject({
@@ -167,6 +195,20 @@ export const DashboardConfigSchema = DashboardConfigBaseSchema.superRefine(
           });
         }
       }
+
+      const quickTiles = config.floors[floorIdx].quickTiles ?? [];
+      const quickTileIds = new Set<string>();
+      for (let tileIdx = 0; tileIdx < quickTiles.length; tileIdx += 1) {
+        const tile = quickTiles[tileIdx];
+        if (quickTileIds.has(tile.id)) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["floors", floorIdx, "quickTiles", tileIdx, "id"],
+            message: `Duplicate quick tile id '${tile.id}' on floor '${config.floors[floorIdx].id}'`,
+          });
+        }
+        quickTileIds.add(tile.id);
+      }
     }
 
     for (let idx = 0; idx < (config.summaryWidgets?.length ?? 0); idx += 1) {
@@ -204,6 +246,9 @@ export type EntityKind = z.infer<typeof EntityKindSchema>;
 export type OverlayBlendMode = z.infer<typeof OverlayBlendModeSchema>;
 export type FloorOverlay = z.infer<typeof FloorOverlaySchema>;
 export type FloorV2dConfig = z.infer<typeof FloorV2dSchema>;
+export type FloorEnvironment = z.infer<typeof FloorEnvironmentSchema>;
+export type QuickTileKind = z.infer<typeof QuickTileKindSchema>;
+export type QuickTileConfig = z.infer<typeof QuickTileSchema>;
 export type FloorConfig = z.infer<typeof FloorSchema>;
 export type EntityV2dPlacement = z.infer<typeof EntityV2dPlacementSchema>;
 export type EntityViews = z.infer<typeof EntityViewsSchema>;

@@ -140,6 +140,81 @@
               "type": "string"
             },
             "additionalProperties": {}
+          },
+          "environment": {
+            "type": "object",
+            "properties": {
+              "temperatureEntityId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "humidityEntityId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "weatherEntityId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "powerEntityId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "energyEntityId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "occupancyEntityIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "additionalProperties": false
+          },
+          "quickTiles": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "entityId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "label": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "switch",
+                    "input_boolean",
+                    "script",
+                    "scene",
+                    "climate",
+                    "cover"
+                  ]
+                },
+                "icon": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "id",
+                "entityId",
+                "label",
+                "kind"
+              ],
+              "additionalProperties": false
+            }
           }
         },
         "required": [
