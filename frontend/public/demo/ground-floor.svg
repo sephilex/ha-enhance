@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" width="1600" height="1000">
+  <defs>
+    <pattern id="grid-sm" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1b2638" stroke-width="1" />
+    </pattern>
+    <pattern id="grid-lg" width="200" height="200" patternUnits="userSpaceOnUse">
+      <rect width="200" height="200" fill="url(#grid-sm)" />
+      <path d="M 200 0 L 0 0 0 200" fill="none" stroke="#26354d" stroke-width="1.5" />
+    </pattern>
+    <linearGradient id="bg-grad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b0f17" />
+      <stop offset="100%" stop-color="#111927" />
+    </linearGradient>
+  </defs>
+
+  <rect width="1600" height="1000" fill="url(#bg-grad)" />
+  <rect width="1600" height="1000" fill="url(#grid-lg)" />
+
+  <!-- Outer blueprint frame -->
+  <rect x="120" y="100" width="1360" height="800" rx="14" fill="rgba(16, 23, 36, 0.72)" stroke="#5b7aa6" stroke-width="4" />
+
+  <!-- Porch recess -->
+  <rect x="120" y="100" width="260" height="220" fill="#0d1421" stroke="#47638c" stroke-width="2.5" stroke-dasharray="10 8" />
+  <text x="250" y="205" text-anchor="middle" fill="#7c96bd" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="22" letter-spacing="2">ENTRY PORCH</text>
+
+  <!-- Living Area -->
+  <rect x="120" y="320" width="740" height="580" fill="rgba(22, 31, 48, 0.55)" stroke="#5b7aa6" stroke-width="3" />
+  <rect x="260" y="450" width="260" height="150" rx="12" fill="none" stroke="#3b5275" stroke-width="2" />
+  <rect x="330" y="650" width="160" height="80" rx="8" fill="none" stroke="#3b5275" stroke-width="2" />
+  <text x="490" y="405" text-anchor="middle" fill="#a8bedf" font-family="system-ui, -apple-system, sans-serif" font-size="28" font-weight="600">Living Area</text>
+
+  <!-- Dining / Hallway -->
+  <rect x="380" y="100" width="480" height="220" fill="rgba(20, 29, 44, 0.45)" stroke="#5b7aa6" stroke-width="3" />
+  <text x="620" y="218" text-anchor="middle" fill="#8ca6cd" font-family="system-ui, -apple-system, sans-serif" font-size="24" font-weight="500">Gallery Hall</text>
+
+  <!-- Kitchen -->
+  <rect x="860" y="100" width="620" height="800" fill="rgba(20, 28, 43, 0.55)" stroke="#5b7aa6" stroke-width="3" />
+  <rect x="980" y="310" width="280" height="130" rx="14" fill="none" stroke="#47638c" stroke-width="2.5" />
+  <rect x="1340" y="160" width="90" height="620" rx="6" fill="none" stroke="#3b5275" stroke-width="2" />
+  <text x="1120" y="250" text-anchor="middle" fill="#a8bedf" font-family="system-ui, -apple-system, sans-serif" font-size="28" font-weight="600">Kitchen</text>
+
+  <!-- South window wall indicators -->
+  <line x1="200" y1="900" x2="460" y2="900" stroke="#f59e0b" stroke-width="5" stroke-opacity="0.65" />
+  <text x="1450" y="870" text-anchor="end" fill="#5e769b" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18">LEVEL 01 // GROUND FLOOR</text>
+</svg>

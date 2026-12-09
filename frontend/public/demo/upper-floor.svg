@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" width="1600" height="1000">
+  <defs>
+    <pattern id="u-grid-sm" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1b2638" stroke-width="1" />
+    </pattern>
+    <pattern id="u-grid-lg" width="200" height="200" patternUnits="userSpaceOnUse">
+      <rect width="200" height="200" fill="url(#u-grid-sm)" />
+      <path d="M 200 0 L 0 0 0 200" fill="none" stroke="#26354d" stroke-width="1.5" />
+    </pattern>
+    <linearGradient id="u-bg-grad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b0f17" />
+      <stop offset="100%" stop-color="#121a29" />
+    </linearGradient>
+  </defs>
+
+  <rect width="1600" height="1000" fill="url(#u-bg-grad)" />
+  <rect width="1600" height="1000" fill="url(#u-grid-lg)" />
+
+  <!-- Outer blueprint frame -->
+  <rect x="140" y="110" width="1320" height="780" rx="14" fill="rgba(16, 23, 36, 0.72)" stroke="#5b7aa6" stroke-width="4" />
+
+  <!-- Studio -->
+  <rect x="140" y="110" width="640" height="780" fill="rgba(22, 31, 48, 0.55)" stroke="#5b7aa6" stroke-width="3" />
+  <rect x="340" y="340" width="280" height="140" rx="10" fill="none" stroke="#47638c" stroke-width="2.5" />
+  <text x="480" y="250" text-anchor="middle" fill="#a8bedf" font-family="system-ui, -apple-system, sans-serif" font-size="28" font-weight="600">Studio</text>
+
+  <!-- Hallway -->
+  <rect x="780" y="110" width="200" height="780" fill="rgba(18, 26, 40, 0.45)" stroke="#5b7aa6" stroke-width="3" />
+  <text x="880" y="510" text-anchor="middle" fill="#7c96bd" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="20" letter-spacing="2">HALL</text>
+
+  <!-- Bedroom -->
+  <rect x="980" y="110" width="480" height="780" fill="rgba(22, 31, 48, 0.55)" stroke="#5b7aa6" stroke-width="3" />
+  <rect x="1080" y="420" width="280" height="240" rx="12" fill="none" stroke="#47638c" stroke-width="2.5" />
+  <text x="1220" y="250" text-anchor="middle" fill="#a8bedf" font-family="system-ui, -apple-system, sans-serif" font-size="28" font-weight="600">Bedroom</text>
+
+  <text x="1430" y="860" text-anchor="end" fill="#5e769b" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18">LEVEL 02 // UPPER FLOOR</text>
+</svg>

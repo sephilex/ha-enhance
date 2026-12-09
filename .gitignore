@@ -2,6 +2,8 @@
 .local/
 local/
 private/
+private-assets/
+config.local.*
 .env
 .env*.local
 deploy.env
@@ -14,7 +16,9 @@ deploy.env
 # Node / Frontend
 node_modules/
 dist/
+frontend/dist/
 coverage/
+*.tsbuildinfo
 
 # Python
 __pycache__/
