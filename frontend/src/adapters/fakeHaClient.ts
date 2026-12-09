@@ -268,6 +268,31 @@ export class FakeHaClient implements HaClientAdapter {
     const now = new Date().toISOString();
     const { domain, service, serviceData } = params;
 
+    if (domain === "input_boolean") {
+      if (service === "toggle") {
+        const nextState = current.state === "on" ? "off" : "on";
+        return {
+          ...current,
+          state: nextState,
+          last_updated: now,
+        };
+      }
+      if (service === "turn_on") {
+        return {
+          ...current,
+          state: "on",
+          last_updated: now,
+        };
+      }
+      if (service === "turn_off") {
+        return {
+          ...current,
+          state: "off",
+          last_updated: now,
+        };
+      }
+    }
+
     if (domain === "light" || domain === "switch") {
       if (service === "toggle") {
         const nextState = current.state === "on" ? "off" : "on";

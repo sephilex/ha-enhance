@@ -10,14 +10,17 @@ import {
   DashboardConfigSchema,
   DashboardMetadataSchema,
   EntityBindingSchema,
+  FloorEnvironmentSchema,
   FloorOverlaySchema,
   FloorSchema,
+  QuickTileSchema,
   SummaryWidgetSchema,
   type DashboardConfig,
   type DashboardMetadata,
   type EntityBinding,
   type FloorConfig,
   type FloorOverlay,
+  type QuickTileConfig,
   type SummaryWidget,
 } from "./dashboardConfig";
 
@@ -112,6 +115,41 @@ interface ParsedFloorEntry {
   overlaySourceIndices: number[];
 }
 
+function deduplicateQuickTiles(
+  quickTiles: QuickTileConfig[],
+  floorIndex: number,
+  floorId: string,
+  sourceIndices: number[],
+  locale: Locale,
+  issues: ConfigDiagnosticIssue[],
+): QuickTileConfig[] {
+  const seenIds = new Set<string>();
+  const unique: QuickTileConfig[] = [];
+  for (let i = 0; i < quickTiles.length; i += 1) {
+    const tile = quickTiles[i];
+    const origIdx = sourceIndices[i] ?? i;
+    if (seenIds.has(tile.id)) {
+      issues.push({
+        code: "duplicate_quick_tile_id",
+        path: `floors[${floorIndex}].quickTiles[${origIdx}].id`,
+        message: formatConfigIssueMessage(
+          {
+            code: "duplicate_quick_tile_id",
+            id: tile.id,
+            floorId,
+          },
+          locale,
+        ),
+        severity: "warning",
+      });
+      continue;
+    }
+    seenIds.add(tile.id);
+    unique.push(tile);
+  }
+  return unique;
+}
+
 function parseFloorsSection(
   rawFloors: unknown,
   locale: Locale,
@@ -139,48 +177,149 @@ function parseFloorsSection(
     if (directResult.success) {
       parsedFloor = directResult.data;
       overlaySourceIndices = (directResult.data.v2d.overlays ?? []).map((_, ovIdx) => ovIdx);
-    } else if (
-      isPlainObject(rawFloor) &&
-      isPlainObject(rawFloor.v2d) &&
-      Array.isArray(rawFloor.v2d.overlays)
-    ) {
-      const validOverlays: FloorOverlay[] = [];
-      const keptIndices: number[] = [];
-      const rawOverlays = rawFloor.v2d.overlays;
+      if (parsedFloor.quickTiles) {
+        const tileIndices = parsedFloor.quickTiles.map((_, tIdx) => tIdx);
+        parsedFloor = {
+          ...parsedFloor,
+          quickTiles: deduplicateQuickTiles(
+            parsedFloor.quickTiles,
+            idx,
+            parsedFloor.id,
+            tileIndices,
+            locale,
+            issues,
+          ),
+        };
+      }
+    } else if (isPlainObject(rawFloor)) {
+      const floorLabel =
+        readOptionalString(rawFloor, "id") ??
+        readOptionalString(rawFloor, "name") ??
+        String(idx);
+      const candidateFloor: Record<string, unknown> = { ...rawFloor };
+      let keptIndices: number[] = [];
 
-      for (let ovIdx = 0; ovIdx < rawOverlays.length; ovIdx += 1) {
-        const rawOverlay = rawOverlays[ovIdx];
-        const ovResult = FloorOverlaySchema.safeParse(rawOverlay);
-        if (ovResult.success) {
-          validOverlays.push(ovResult.data);
-          keptIndices.push(ovIdx);
+      if (isPlainObject(rawFloor.v2d) && Array.isArray(rawFloor.v2d.overlays)) {
+        const validOverlays: FloorOverlay[] = [];
+        const rawOverlays = rawFloor.v2d.overlays;
+
+        for (let ovIdx = 0; ovIdx < rawOverlays.length; ovIdx += 1) {
+          const rawOverlay = rawOverlays[ovIdx];
+          const ovResult = FloorOverlaySchema.safeParse(rawOverlay);
+          if (ovResult.success) {
+            validOverlays.push(ovResult.data);
+            keptIndices.push(ovIdx);
+          } else {
+            issues.push({
+              code: "invalid_overlay",
+              path: `floors[${idx}].v2d.overlays[${ovIdx}]`,
+              message: formatConfigIssueMessage(
+                {
+                  code: "invalid_overlay",
+                  id: readOptionalString(rawOverlay, "id"),
+                  detail: summarizeZodError(ovResult.error),
+                },
+                locale,
+              ),
+              severity: "warning",
+            });
+          }
+        }
+
+        candidateFloor.v2d = {
+          ...rawFloor.v2d,
+          overlays: validOverlays,
+        };
+      } else if (isPlainObject(rawFloor.v2d) && Array.isArray(rawFloor.v2d.overlays) === false) {
+        keptIndices = [];
+      }
+
+      if (rawFloor.environment !== undefined) {
+        const envResult = FloorEnvironmentSchema.safeParse(rawFloor.environment);
+        if (envResult.success) {
+          candidateFloor.environment = envResult.data;
         } else {
           issues.push({
-            code: "invalid_overlay",
-            path: `floors[${idx}].v2d.overlays[${ovIdx}]`,
+            code: "invalid_floor_environment",
+            path: `floors[${idx}].environment`,
             message: formatConfigIssueMessage(
               {
-                code: "invalid_overlay",
-                id: readOptionalString(rawOverlay, "id"),
-                detail: summarizeZodError(ovResult.error),
+                code: "invalid_floor_environment",
+                floorId: floorLabel,
+                detail: summarizeZodError(envResult.error),
               },
               locale,
             ),
             severity: "warning",
           });
+          delete candidateFloor.environment;
         }
       }
 
-      const retried = FloorSchema.safeParse({
-        ...rawFloor,
-        v2d: {
-          ...rawFloor.v2d,
-          overlays: validOverlays,
-        },
-      });
+      let quickTileSourceIndices: number[] = [];
+      if (rawFloor.quickTiles !== undefined) {
+        if (!Array.isArray(rawFloor.quickTiles)) {
+          issues.push({
+            code: "invalid_quick_tiles_section",
+            path: `floors[${idx}].quickTiles`,
+            message: formatConfigIssueMessage(
+              {
+                code: "invalid_quick_tiles_section",
+                floorId: floorLabel,
+              },
+              locale,
+            ),
+            severity: "warning",
+          });
+          delete candidateFloor.quickTiles;
+        } else {
+          const validTiles: QuickTileConfig[] = [];
+          for (let tileIdx = 0; tileIdx < rawFloor.quickTiles.length; tileIdx += 1) {
+            const rawTile = rawFloor.quickTiles[tileIdx];
+            const tileResult = QuickTileSchema.safeParse(rawTile);
+            if (tileResult.success) {
+              validTiles.push(tileResult.data);
+              quickTileSourceIndices.push(tileIdx);
+            } else {
+              issues.push({
+                code: "invalid_quick_tile",
+                path: `floors[${idx}].quickTiles[${tileIdx}]`,
+                message: formatConfigIssueMessage(
+                  {
+                    code: "invalid_quick_tile",
+                    id: readOptionalString(rawTile, "id") ?? readOptionalString(rawTile, "label"),
+                    detail: summarizeZodError(tileResult.error),
+                  },
+                  locale,
+                ),
+                severity: "warning",
+              });
+            }
+          }
+          candidateFloor.quickTiles = validTiles;
+        }
+      }
+
+      const retried = FloorSchema.safeParse(candidateFloor);
       if (retried.success) {
         parsedFloor = retried.data;
-        overlaySourceIndices = keptIndices;
+        overlaySourceIndices =
+          isPlainObject(rawFloor.v2d) && Array.isArray(rawFloor.v2d.overlays)
+            ? keptIndices
+            : (retried.data.v2d.overlays ?? []).map((_, ovIdx) => ovIdx);
+        if (parsedFloor.quickTiles) {
+          parsedFloor = {
+            ...parsedFloor,
+            quickTiles: deduplicateQuickTiles(
+              parsedFloor.quickTiles,
+              idx,
+              parsedFloor.id,
+              quickTileSourceIndices,
+              locale,
+              issues,
+            ),
+          };
+        }
       } else {
         issues.push({
           code: "invalid_floor",

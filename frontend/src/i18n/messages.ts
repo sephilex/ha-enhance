@@ -84,7 +84,11 @@ export type DiagnosticsConfigIssueCode =
   | "dangling_overlay_entity"
   | "invalid_summary_section"
   | "invalid_summary_widget"
-  | "dangling_summary_floor";
+  | "dangling_summary_floor"
+  | "invalid_floor_environment"
+  | "invalid_quick_tiles_section"
+  | "invalid_quick_tile"
+  | "duplicate_quick_tile_id";
 
 export interface DiagnosticsMessages {
   schemaBannerTitle: string;
@@ -362,5 +366,21 @@ export function formatConfigIssueMessage(
       return locale === "zh-CN"
         ? `摘要组件「${params.id ?? ""}」引用了不存在的楼层「${params.floorId ?? ""}」，已跳过。`
         : `Dropped summary widget "${params.id ?? ""}" referencing unknown floorId "${params.floorId ?? ""}".`;
+    case "invalid_floor_environment":
+      return locale === "zh-CN"
+        ? `楼层「${params.floorId ?? ""}」的 environment 配置无效，已忽略${detailSuffix}。`
+        : `Dropped invalid environment configuration on floor "${params.floorId ?? ""}"${detailSuffix}.`;
+    case "invalid_quick_tiles_section":
+      return locale === "zh-CN"
+        ? `楼层「${params.floorId ?? ""}」的 quickTiles 格式无效，已忽略。`
+        : `Invalid quickTiles section on floor "${params.floorId ?? ""}"; ignored.`;
+    case "invalid_quick_tile":
+      return locale === "zh-CN"
+        ? `已跳过无效快捷控制瓷砖${params.id ? `「${params.id}」` : ""}${detailSuffix}。`
+        : `Dropped invalid quick tile${params.id ? ` "${params.id}"` : ""}${detailSuffix}.`;
+    case "duplicate_quick_tile_id":
+      return locale === "zh-CN"
+        ? `楼层「${params.floorId ?? ""}」存在重复快捷控制瓷砖 ID「${params.id ?? ""}」，已忽略。`
+        : `Dropped duplicate quick tile id "${params.id ?? ""}" on floor "${params.floorId ?? ""}".`;
   }
 }

@@ -24,6 +24,55 @@ export const DEMO_DASHBOARD_CONFIG: DashboardConfig = {
         sourceHeight: groundManifest.sourceHeight,
         overlays: groundManifest.overlays,
       },
+      environment: {
+        temperatureEntityId: "sensor.demo_ground_temperature",
+        humidityEntityId: "sensor.demo_ground_humidity",
+        weatherEntityId: "weather.demo_home",
+        powerEntityId: "sensor.demo_ground_power",
+        energyEntityId: "sensor.demo_ground_energy",
+        occupancyEntityIds: [
+          "binary_sensor.demo_living_occupancy",
+          "binary_sensor.demo_hallway_motion",
+        ],
+      },
+      quickTiles: [
+        {
+          id: "tile-ground-coffee",
+          entityId: "switch.demo_coffee_maker",
+          label: "Coffee Maker",
+          kind: "switch",
+        },
+        {
+          id: "tile-ground-guest",
+          entityId: "input_boolean.demo_guest_mode",
+          label: "Guest Mode",
+          kind: "input_boolean",
+        },
+        {
+          id: "tile-ground-movie",
+          entityId: "scene.demo_movie_night",
+          label: "Movie Night",
+          kind: "scene",
+        },
+        {
+          id: "tile-ground-goodnight",
+          entityId: "script.demo_goodnight",
+          label: "Goodnight Routine",
+          kind: "script",
+        },
+        {
+          id: "tile-ground-ac",
+          entityId: "climate.demo_living_ac",
+          label: "Living AC",
+          kind: "climate",
+        },
+        {
+          id: "tile-ground-blinds",
+          entityId: "cover.demo_living_blinds",
+          label: "Living Blinds",
+          kind: "cover",
+        },
+      ],
     },
     {
       id: "upper",
@@ -36,6 +85,34 @@ export const DEMO_DASHBOARD_CONFIG: DashboardConfig = {
         sourceHeight: upperManifest.sourceHeight,
         overlays: upperManifest.overlays,
       },
+      environment: {
+        temperatureEntityId: "sensor.demo_upper_temperature",
+        humidityEntityId: "sensor.demo_upper_humidity",
+        weatherEntityId: "weather.demo_home",
+        powerEntityId: "sensor.demo_upper_power",
+        energyEntityId: "sensor.demo_upper_energy",
+        occupancyEntityIds: ["binary_sensor.demo_bedroom_presence"],
+      },
+      quickTiles: [
+        {
+          id: "tile-upper-fan",
+          entityId: "switch.demo_studio_fan",
+          label: "Studio Fan",
+          kind: "switch",
+        },
+        {
+          id: "tile-upper-sleep",
+          entityId: "input_boolean.demo_sleep_mode",
+          label: "Sleep Mode",
+          kind: "input_boolean",
+        },
+        {
+          id: "tile-upper-focus",
+          entityId: "scene.demo_studio_focus",
+          label: "Studio Focus",
+          kind: "scene",
+        },
+      ],
     },
   ],
   entities: [
@@ -202,6 +279,160 @@ export function createDemoInitialStates(): Record<string, HaEntityState> {
         friendly_name: "Bedroom Lamp",
         brightness: 160,
         color_temp_kelvin: 2700,
+      },
+    },
+    "sensor.demo_ground_temperature": {
+      entity_id: "sensor.demo_ground_temperature",
+      state: "23.2",
+      attributes: {
+        friendly_name: "Ground Temperature",
+        unit_of_measurement: "°C",
+        device_class: "temperature",
+      },
+    },
+    "sensor.demo_ground_humidity": {
+      entity_id: "sensor.demo_ground_humidity",
+      state: "48",
+      attributes: {
+        friendly_name: "Ground Humidity",
+        unit_of_measurement: "%",
+        device_class: "humidity",
+      },
+    },
+    "weather.demo_home": {
+      entity_id: "weather.demo_home",
+      state: "partlycloudy",
+      attributes: {
+        friendly_name: "Home Weather",
+        temperature: 21,
+        temperature_unit: "°C",
+      },
+    },
+    "sensor.demo_ground_power": {
+      entity_id: "sensor.demo_ground_power",
+      state: "420",
+      attributes: {
+        friendly_name: "Ground Power",
+        unit_of_measurement: "W",
+        device_class: "power",
+      },
+    },
+    "sensor.demo_ground_energy": {
+      entity_id: "sensor.demo_ground_energy",
+      state: "6.4",
+      attributes: {
+        friendly_name: "Ground Energy",
+        unit_of_measurement: "kWh",
+        device_class: "energy",
+      },
+    },
+    "binary_sensor.demo_living_occupancy": {
+      entity_id: "binary_sensor.demo_living_occupancy",
+      state: "on",
+      attributes: {
+        friendly_name: "Living Occupancy",
+        device_class: "occupancy",
+      },
+    },
+    "binary_sensor.demo_hallway_motion": {
+      entity_id: "binary_sensor.demo_hallway_motion",
+      state: "off",
+      attributes: {
+        friendly_name: "Hallway Motion",
+        device_class: "motion",
+      },
+    },
+    "sensor.demo_upper_temperature": {
+      entity_id: "sensor.demo_upper_temperature",
+      state: "21.8",
+      attributes: {
+        friendly_name: "Upper Temperature",
+        unit_of_measurement: "°C",
+        device_class: "temperature",
+      },
+    },
+    "sensor.demo_upper_humidity": {
+      entity_id: "sensor.demo_upper_humidity",
+      state: "52",
+      attributes: {
+        friendly_name: "Upper Humidity",
+        unit_of_measurement: "%",
+        device_class: "humidity",
+      },
+    },
+    "sensor.demo_upper_power": {
+      entity_id: "sensor.demo_upper_power",
+      state: "145",
+      attributes: {
+        friendly_name: "Upper Power",
+        unit_of_measurement: "W",
+        device_class: "power",
+      },
+    },
+    "sensor.demo_upper_energy": {
+      entity_id: "sensor.demo_upper_energy",
+      state: "2.1",
+      attributes: {
+        friendly_name: "Upper Energy",
+        unit_of_measurement: "kWh",
+        device_class: "energy",
+      },
+    },
+    "binary_sensor.demo_bedroom_presence": {
+      entity_id: "binary_sensor.demo_bedroom_presence",
+      state: "off",
+      attributes: {
+        friendly_name: "Bedroom Presence",
+        device_class: "presence",
+      },
+    },
+    "switch.demo_coffee_maker": {
+      entity_id: "switch.demo_coffee_maker",
+      state: "off",
+      attributes: {
+        friendly_name: "Coffee Maker",
+      },
+    },
+    "input_boolean.demo_guest_mode": {
+      entity_id: "input_boolean.demo_guest_mode",
+      state: "off",
+      attributes: {
+        friendly_name: "Guest Mode",
+      },
+    },
+    "scene.demo_movie_night": {
+      entity_id: "scene.demo_movie_night",
+      state: "scening",
+      attributes: {
+        friendly_name: "Movie Night",
+      },
+    },
+    "script.demo_goodnight": {
+      entity_id: "script.demo_goodnight",
+      state: "off",
+      attributes: {
+        friendly_name: "Goodnight Routine",
+      },
+    },
+    "switch.demo_studio_fan": {
+      entity_id: "switch.demo_studio_fan",
+      state: "on",
+      attributes: {
+        friendly_name: "Studio Fan",
+      },
+    },
+    "input_boolean.demo_sleep_mode": {
+      entity_id: "input_boolean.demo_sleep_mode",
+      state: "off",
+      attributes: {
+        friendly_name: "Sleep Mode",
+      },
+    },
+    "scene.demo_studio_focus": {
+      entity_id: "scene.demo_studio_focus",
+      state: "scening",
+      attributes: {
+        friendly_name: "Studio Focus",
       },
     },
   };
