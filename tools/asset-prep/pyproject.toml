@@ -1,0 +1,28 @@
+[project]
+name = "ha-enhance-asset-prep"
+version = "0.1.0"
+description = "Offline 2D asset preprocessor CLI for tight-cropping, content-hashing, and floor manifest generation."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+  "Pillow>=11.0",
+  "jsonschema>=4.23",
+]
+
+[dependency-groups]
+dev = [
+  "pytest>=8.0",
+]
+
+[project.scripts]
+ha-asset-prep = "ha_asset_prep.cli:main"
+
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ha_asset_prep"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

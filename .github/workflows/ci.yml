@@ -63,6 +63,25 @@ jobs:
       - run: uv sync --locked
       - run: uv run --locked pytest -v
 
+  asset-prep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      UV_LOCKED: "1"
+    defaults:
+      run:
+        working-directory: tools/asset-prep
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.12"
+      - run: uv sync --locked
+      - run: uv run --locked pytest -v
+
   privacy-guard:
     runs-on: ubuntu-latest
     timeout-minutes: 10

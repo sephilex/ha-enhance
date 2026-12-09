@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "floorId": "upper",
+  "baseImage": "demo/upper-floor.svg",
+  "sourceWidth": 1600,
+  "sourceHeight": 1000,
+  "overlays": [
+    {
+      "id": "overlay-studio-desk",
+      "entityId": "light.demo_studio_desk",
+      "image": "demo/overlay-studio-desk.5fcd939e79.webp",
+      "cropX": 222,
+      "cropY": 202,
+      "width": 516,
+      "height": 416,
+      "sourceWidth": 1600,
+      "sourceHeight": 1000,
+      "blendMode": "screen"
+    },
+    {
+      "id": "overlay-bedroom-lamp",
+      "entityId": "light.demo_bedroom_lamp",
+      "image": "demo/overlay-bedroom-lamp.4dfcb68ead.webp",
+      "cropX": 978,
+      "cropY": 332,
+      "width": 476,
+      "height": 416,
+      "sourceWidth": 1600,
+      "sourceHeight": 1000,
+      "blendMode": "screen"
+    }
+  ],
+  "anchors": [
+    {
+      "id": "overlay-studio-desk",
+      "x": 0.3,
+      "y": 0.41,
+      "entityId": "light.demo_studio_desk",
+      "label": "Studio Desk"
+    },
+    {
+      "id": "overlay-bedroom-lamp",
+      "x": 0.76,
+      "y": 0.54,
+      "entityId": "light.demo_bedroom_lamp",
+      "label": "Bedroom Lamp"
+    }
+  ]
+}
